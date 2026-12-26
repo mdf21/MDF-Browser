@@ -2,14 +2,19 @@
 
 > A clean-room, lightweight Windows web browser built from scratch by **MDF Media** using Rust and Microsoft WebView2.
 
-## Features (Stage 1 MVP)
+## Features (v0.2.0)
 
 - **100% Original Codebase** — Built from scratch with `tao` and `wry` under the MIT License (`Copyright (c) 2026 MDF Media`).
 - **Vertical Sidebar Tabs** — Collapsible left sidebar with multi-tab switching, creation, and closing.
 - **Aurora & Obsidian UI** — Dark and Light modes with a modern start page, clock, and quick bookmarks.
-- **Built-in Pages** — `mdf://home`, `mdf://bookmarks`, `mdf://history`, and `mdf://settings`.
+- **Built-in Pages** — `mdf://home`, `mdf://bookmarks`, `mdf://history`, `mdf://downloads`, and `mdf://settings`.
 - **Search Engines** — Google, DuckDuckGo, and Bing support with automatic URL resolution.
-- **Local Persistence** — Bookmarks, history, and settings saved locally in `%LOCALAPPDATA%\MDF-Browser`.
+- **Keyboard Shortcuts** — Tab, navigation, address bar, sidebar, reload, find, and zoom shortcuts.
+- **Find in Page** — Search the active web page with next/previous match controls.
+- **Download Manager** — Downloads are saved to `%USERPROFILE%\Downloads` and tracked in `mdf://downloads`.
+- **Popups and New Tabs** — Links opened with `target="_blank"` stay inside MDF Browser.
+- **Tab Indicators** — Loading spinner and favicon displayed in the sidebar tab list.
+- **Local Persistence** — Bookmarks, history, downloads, and settings saved locally in `%LOCALAPPDATA%\MDF-Browser`.
 
 ## Build & Run
 

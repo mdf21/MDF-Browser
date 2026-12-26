@@ -1,6 +1,6 @@
 [package]
 name = "mdf-browser"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "MDF Browser - A fast, clean-room Windows web browser built with Rust and WebView2"
 license = "MIT"

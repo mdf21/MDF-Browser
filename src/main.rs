@@ -5,7 +5,7 @@ mod state;
 mod url;
 
 use serde::{Deserialize, Serialize};
-use state::{BrowserData, TabSnapshot};
+use state::{BrowserData, DownloadEntry, TabSnapshot};
 use std::collections::HashMap;
 use tao::{
     dpi::LogicalSize,
@@ -16,7 +16,7 @@ use tao::{
 use url::{resolve_input, SearchEngine};
 use wry::{
     dpi::{LogicalPosition, LogicalSize as WrySize},
-    Rect, WebView, WebViewBuilder,
+    PageLoadEvent, Rect, WebView, WebViewBuilder,
 };
 
 const TOOLBAR_H: f64 = 48.0;
@@ -29,6 +29,34 @@ enum UserEvent {
     Ipc(String),
     Navigated { id: u64, url: String },
     TitleChanged { id: u64, title: String },
+    LoadingChanged { id: u64, loading: bool },
+    FaviconChanged { id: u64, url: String },
+    OpenInTab { url: String },
+    DownloadStarted { url: String, path: std::path::PathBuf },
+    DownloadCompleted { url: String, path: Option<std::path::PathBuf>, success: bool },
+    Shortcut(Shortcut),
+}
+
+#[derive(Clone, Debug, Deserialize)]
+struct Shortcut {
+    key: String,
+    code: String,
+    ctrl: bool,
+    alt: bool,
+    shift: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "cmd", rename_all = "snake_case")]
+enum PageCmd {
+    Shortcut {
+        key: String,
+        code: String,
+        ctrl: bool,
+        alt: bool,
+        shift: bool,
+    },
+    Favicon { url: String },
 }
 
 #[derive(Deserialize)]
@@ -50,6 +78,14 @@ enum IpcCmd {
     MinimizeWindow,
     MaximizeWindow,
     CloseWindow,
+    Shortcut {
+        key: String,
+        code: String,
+        ctrl: bool,
+        alt: bool,
+        shift: bool,
+    },
+    FindInPage { query: String, direction: i8 },
 }
 
 struct Tab {
@@ -57,6 +93,9 @@ struct Tab {
     title: String,
     url: String,
     webview: Option<WebView>,
+    loading: bool,
+    favicon: String,
+    zoom: f64,
 }
 
 #[derive(Serialize)]
@@ -65,7 +104,281 @@ struct UiPayload<'a> {
     active_id: u64,
     bookmarks: &'a [state::Bookmark],
     history: &'a [state::HistoryEntry],
+    downloads: &'a [DownloadEntry],
     settings: &'a state::Settings,
+}
+
+const PAGE_INIT_SCRIPT: &str = r#"
+(() => {
+  const reportFavicon = () => {
+    const link = document.querySelector('link[rel~="icon"]');
+    const url = link && link.href ? link.href : '';
+    window.ipc.postMessage(JSON.stringify({ cmd: 'favicon', url }));
+  };
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', reportFavicon);
+  } else {
+    reportFavicon();
+  }
+  window.addEventListener('keydown', event => {
+    const ctrlCodes = ['KeyT', 'KeyW', 'Tab', 'KeyL', 'KeyR', 'KeyB', 'KeyF', 'Equal', 'Minus', 'Digit0'];
+    const altCodes = ['ArrowLeft', 'ArrowRight'];
+    const supported = event.code === 'F5'
+      || (event.ctrlKey && ctrlCodes.includes(event.code))
+      || (event.altKey && altCodes.includes(event.code));
+    if (!supported) return;
+    const shortcut = {
+      cmd: 'shortcut',
+      key: event.key,
+      code: event.code,
+      ctrl: event.ctrlKey,
+      alt: event.altKey,
+      shift: event.shiftKey
+    };
+    event.preventDefault();
+    window.ipc.postMessage(JSON.stringify(shortcut));
+  }, true);
+})();
+"#;
+
+enum ShortcutAction {
+    NewTab,
+    CloseTab,
+    NextTab,
+    FocusAddress,
+    Reload,
+    Back,
+    Forward,
+    ToggleSidebar,
+    Find,
+    ZoomIn,
+    ZoomOut,
+    ZoomReset,
+}
+
+fn shortcut_action(shortcut: &Shortcut) -> Option<ShortcutAction> {
+    if shortcut.ctrl {
+        return match shortcut.code.as_str() {
+            "KeyT" => Some(ShortcutAction::NewTab),
+            "KeyW" => Some(ShortcutAction::CloseTab),
+            "Tab" => Some(ShortcutAction::NextTab),
+            "KeyL" => Some(ShortcutAction::FocusAddress),
+            "KeyR" => Some(ShortcutAction::Reload),
+            "KeyB" => Some(ShortcutAction::ToggleSidebar),
+            "KeyF" => Some(ShortcutAction::Find),
+            "Equal" => Some(ShortcutAction::ZoomIn),
+            "Minus" => Some(ShortcutAction::ZoomOut),
+            "Digit0" => Some(ShortcutAction::ZoomReset),
+            _ => None,
+        };
+    }
+    if shortcut.alt {
+        return match shortcut.code.as_str() {
+            "ArrowLeft" => Some(ShortcutAction::Back),
+            "ArrowRight" => Some(ShortcutAction::Forward),
+            _ => None,
+        };
+    }
+    if shortcut.code == "F5" {
+        return Some(ShortcutAction::Reload);
+    }
+    None
+}
+
+fn close_tab(
+    tabs: &mut HashMap<u64, Tab>,
+    tab_order: &mut Vec<u64>,
+    active_id: &mut u64,
+    id: u64,
+) {
+    if tab_order.len() <= 1 {
+        return;
+    }
+    tabs.remove(&id);
+    tab_order.retain(|&tab_id| tab_id != id);
+    if *active_id == id {
+        *active_id = *tab_order.last().unwrap();
+    }
+}
+
+fn apply_shortcut(
+    action: ShortcutAction,
+    ui_webview: &WebView,
+    tabs: &mut HashMap<u64, Tab>,
+    tab_order: &mut Vec<u64>,
+    active_id: &mut u64,
+    next_id: &mut u64,
+    data: &mut BrowserData,
+) {
+    match action {
+        ShortcutAction::NewTab => {
+            let id = *next_id;
+            *next_id += 1;
+            tabs.insert(id, Tab {
+                id,
+                title: "Home".into(),
+                url: "mdf://home".into(),
+                webview: None,
+                loading: false,
+                favicon: String::new(),
+                zoom: 1.0,
+            });
+            tab_order.push(id);
+            *active_id = id;
+        }
+        ShortcutAction::CloseTab => close_tab(tabs, tab_order, active_id, *active_id),
+        ShortcutAction::NextTab => {
+            if let Some(index) = tab_order.iter().position(|id| *id == *active_id) {
+                let next = (index + 1) % tab_order.len();
+                *active_id = tab_order[next];
+            }
+        }
+        ShortcutAction::FocusAddress => {
+            let _ = ui_webview.evaluate_script("focusAddress();");
+        }
+        ShortcutAction::Reload => {
+            if let Some(wv) = tabs.get(active_id).and_then(|tab| tab.webview.as_ref()) {
+                let _ = wv.evaluate_script("location.reload()");
+            }
+        }
+        ShortcutAction::Back => {
+            if let Some(wv) = tabs.get(active_id).and_then(|tab| tab.webview.as_ref()) {
+                let _ = wv.evaluate_script("history.back()");
+            }
+        }
+        ShortcutAction::Forward => {
+            if let Some(wv) = tabs.get(active_id).and_then(|tab| tab.webview.as_ref()) {
+                let _ = wv.evaluate_script("history.forward()");
+            }
+        }
+        ShortcutAction::ToggleSidebar => {
+            data.settings.sidebar_open = !data.settings.sidebar_open;
+            data.save_settings();
+        }
+        ShortcutAction::Find => {
+            let _ = ui_webview.evaluate_script("showFindBar();");
+        }
+        ShortcutAction::ZoomIn => {
+            if let Some(tab) = tabs.get_mut(active_id) {
+                tab.zoom = (tab.zoom + 0.1).min(3.0);
+                if let Some(wv) = tab.webview.as_ref() {
+                    let _ = wv.zoom(tab.zoom);
+                }
+            }
+        }
+        ShortcutAction::ZoomOut => {
+            if let Some(tab) = tabs.get_mut(active_id) {
+                tab.zoom = (tab.zoom - 0.1).max(0.25);
+                if let Some(wv) = tab.webview.as_ref() {
+                    let _ = wv.zoom(tab.zoom);
+                }
+            }
+        }
+        ShortcutAction::ZoomReset => {
+            if let Some(tab) = tabs.get_mut(active_id) {
+                tab.zoom = 1.0;
+                if let Some(wv) = tab.webview.as_ref() {
+                    let _ = wv.zoom(tab.zoom);
+                }
+            }
+        }
+    }
+}
+
+fn download_path(url: &str) -> std::path::PathBuf {
+    let base = std::env::var_os("USERPROFILE")
+        .map(std::path::PathBuf::from)
+        .and_then(|path| Some(path.join("Downloads")))
+        .or_else(|| std::env::current_dir().ok().map(|path| path.join("Downloads")))
+        .unwrap_or_else(|| std::env::temp_dir().join("Downloads"));
+    let _ = std::fs::create_dir_all(&base);
+
+    let raw_name = url
+        .split(['?', '#'])
+        .next()
+        .and_then(|value| value.rsplit('/').next())
+        .unwrap_or("download");
+    let name: String = raw_name
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        .collect();
+    let name = if name.is_empty() { "download".to_string() } else { name };
+    let mut target = base.join(&name);
+    let mut counter = 1;
+    while target.exists() {
+        target = base.join(format!("({counter})-{name}"));
+        counter += 1;
+    }
+    target
+}
+
+fn build_tab_webview(
+    window: &tao::window::Window,
+    proxy: EventLoopProxy<UserEvent>,
+    id: u64,
+    target: &str,
+) -> wry::Result<WebView> {
+    let nav_proxy = proxy.clone();
+    let title_proxy = proxy.clone();
+    let loading_proxy = proxy.clone();
+    let page_proxy = proxy.clone();
+    let popup_proxy = proxy.clone();
+    let download_started_proxy = proxy.clone();
+    let download_completed_proxy = proxy.clone();
+
+    WebViewBuilder::new()
+        .with_url(target)
+        .with_hotkeys_zoom(false)
+        .with_initialization_script(PAGE_INIT_SCRIPT)
+        .with_navigation_handler(move |url| {
+            let _ = nav_proxy.send_event(UserEvent::Navigated { id, url });
+            true
+        })
+        .with_document_title_changed_handler(move |title| {
+            let _ = title_proxy.send_event(UserEvent::TitleChanged { id, title });
+        })
+        .with_on_page_load_handler(move |event, _| {
+            let loading = matches!(event, PageLoadEvent::Started);
+            let _ = loading_proxy.send_event(UserEvent::LoadingChanged { id, loading });
+        })
+        .with_ipc_handler(move |req| {
+            let Ok(cmd) = serde_json::from_str::<PageCmd>(req.body()) else { return };
+            match cmd {
+                PageCmd::Shortcut { key, code, ctrl, alt, shift } => {
+                    let _ = page_proxy.send_event(UserEvent::Shortcut(Shortcut {
+                        key,
+                        code,
+                        ctrl,
+                        alt,
+                        shift,
+                    }));
+                }
+                PageCmd::Favicon { url } => {
+                    let _ = page_proxy.send_event(UserEvent::FaviconChanged { id, url });
+                }
+            }
+        })
+        .with_new_window_req_handler(move |url| {
+            let _ = popup_proxy.send_event(UserEvent::OpenInTab { url });
+            false
+        })
+        .with_download_started_handler(move |url, path| {
+            let target = download_path(&url);
+            *path = target.clone();
+            let _ = download_started_proxy.send_event(UserEvent::DownloadStarted {
+                url,
+                path: target,
+            });
+            true
+        })
+        .with_download_completed_handler(move |url, path, success| {
+            let _ = download_completed_proxy.send_event(UserEvent::DownloadCompleted {
+                url,
+                path,
+                success,
+            });
+        })
+        .build_as_child(window)
 }
 
 fn main() {
@@ -97,7 +410,15 @@ fn main() {
     next_id += 1;
     tabs.insert(
         first_id,
-        Tab { id: first_id, title: "Home".into(), url: "mdf://home".into(), webview: None },
+        Tab {
+            id: first_id,
+            title: "Home".into(),
+            url: "mdf://home".into(),
+            webview: None,
+            loading: false,
+            favicon: String::new(),
+            zoom: 1.0,
+        },
     );
     tab_order.push(first_id);
     let mut active_id = first_id;
@@ -110,13 +431,20 @@ fn main() {
         let snapshots = order
             .iter()
             .filter_map(|id| tabs.get(id))
-            .map(|t| TabSnapshot { id: t.id, title: t.title.clone(), url: t.url.clone() })
+            .map(|t| TabSnapshot {
+                id: t.id,
+                title: t.title.clone(),
+                url: t.url.clone(),
+                loading: t.loading,
+                favicon: t.favicon.clone(),
+            })
             .collect();
         let payload = UiPayload {
             tabs: snapshots,
             active_id,
             bookmarks: &data.bookmarks,
             history: &data.history,
+            downloads: &data.downloads,
             settings: &data.settings,
         };
         if let Ok(json) = serde_json::to_string(&payload) {
@@ -176,6 +504,60 @@ fn main() {
                     sync_ui(&ui_webview, &tabs, &tab_order, active_id, &data);
                 }
             }
+            Event::UserEvent(UserEvent::LoadingChanged { id, loading }) => {
+                if let Some(tab) = tabs.get_mut(&id) {
+                    tab.loading = loading;
+                    sync_ui(&ui_webview, &tabs, &tab_order, active_id, &data);
+                }
+            }
+            Event::UserEvent(UserEvent::FaviconChanged { id, url }) => {
+                if let Some(tab) = tabs.get_mut(&id) {
+                    tab.favicon = url;
+                    sync_ui(&ui_webview, &tabs, &tab_order, active_id, &data);
+                }
+            }
+            Event::UserEvent(UserEvent::OpenInTab { url }) => {
+                let id = next_id;
+                next_id += 1;
+                let target = resolve_input(&url, SearchEngine::from_index(data.settings.search_engine));
+                let webview = build_tab_webview(&window, proxy.clone(), id, &target).ok();
+                tabs.insert(id, Tab {
+                    id,
+                    title: "New Tab".into(),
+                    url: target,
+                    webview,
+                    loading: true,
+                    favicon: String::new(),
+                    zoom: 1.0,
+                });
+                tab_order.push(id);
+                active_id = id;
+                layout(&window, &ui_webview, &tabs, active_id, data.settings.sidebar_open);
+                sync_ui(&ui_webview, &tabs, &tab_order, active_id, &data);
+            }
+            Event::UserEvent(UserEvent::DownloadStarted { url, path }) => {
+                data.record_download_started(&url, &path);
+                sync_ui(&ui_webview, &tabs, &tab_order, active_id, &data);
+            }
+            Event::UserEvent(UserEvent::DownloadCompleted { url, path, success }) => {
+                data.record_download_completed(&url, path.as_deref(), success);
+                sync_ui(&ui_webview, &tabs, &tab_order, active_id, &data);
+            }
+            Event::UserEvent(UserEvent::Shortcut(shortcut)) => {
+                if let Some(action) = shortcut_action(&shortcut) {
+                    apply_shortcut(
+                        action,
+                        &ui_webview,
+                        &mut tabs,
+                        &mut tab_order,
+                        &mut active_id,
+                        &mut next_id,
+                        &mut data,
+                    );
+                }
+                layout(&window, &ui_webview, &tabs, active_id, data.settings.sidebar_open);
+                sync_ui(&ui_webview, &tabs, &tab_order, active_id, &data);
+            }
             Event::UserEvent(UserEvent::Ipc(raw)) => {
                 let Ok(cmd) = serde_json::from_str::<IpcCmd>(&raw) else { return };
                 match cmd {
@@ -184,7 +566,15 @@ fn main() {
                         next_id += 1;
                         tabs.insert(
                             id,
-                            Tab { id, title: "Home".into(), url: "mdf://home".into(), webview: None },
+                            Tab {
+                                id,
+                                title: "Home".into(),
+                                url: "mdf://home".into(),
+                                webview: None,
+                                loading: false,
+                                favicon: String::new(),
+                                zoom: 1.0,
+                            },
                         );
                         tab_order.push(id);
                         active_id = id;
@@ -195,13 +585,7 @@ fn main() {
                         }
                     }
                     IpcCmd::CloseTab { id } => {
-                        if tab_order.len() > 1 {
-                            tabs.remove(&id);
-                            tab_order.retain(|&x| x != id);
-                            if active_id == id {
-                                active_id = *tab_order.last().unwrap();
-                            }
-                        }
+                        close_tab(&mut tabs, &mut tab_order, &mut active_id, id);
                     }
                     IpcCmd::Navigate { url } => {
                         let target = resolve_input(&url, SearchEngine::from_index(data.settings.search_engine));
@@ -212,26 +596,14 @@ fn main() {
                                     "mdf://bookmarks" => "Bookmarks",
                                     "mdf://history" => "History",
                                     "mdf://settings" => "Settings",
+                                    "mdf://downloads" => "Downloads",
                                     _ => "Home",
                                 }
                                 .into();
                             } else if let Some(wv) = &tab.webview {
                                 let _ = wv.load_url(&target);
                             } else {
-                                let nav_proxy = proxy.clone();
-                                let title_proxy = proxy.clone();
-                                let tid = tab.id;
-                                let wv = WebViewBuilder::new()
-                                    .with_url(&target)
-                                    .with_navigation_handler(move |u| {
-                                        let _ = nav_proxy.send_event(UserEvent::Navigated { id: tid, url: u });
-                                        true
-                                    })
-                                    .with_document_title_changed_handler(move |title| {
-                                        let _ = title_proxy.send_event(UserEvent::TitleChanged { id: tid, title });
-                                    })
-                                    .build_as_child(&window);
-                                if let Ok(wv) = wv {
+                                if let Ok(wv) = build_tab_webview(&window, proxy.clone(), tab.id, &target) {
                                     tab.webview = Some(wv);
                                 }
                             }
@@ -278,6 +650,30 @@ fn main() {
                     IpcCmd::CloseWindow => {
                         *control_flow = ControlFlow::Exit;
                         return;
+                    }
+                    IpcCmd::Shortcut { key, code, ctrl, alt, shift } => {
+                        let shortcut = Shortcut { key, code, ctrl, alt, shift };
+                        if let Some(action) = shortcut_action(&shortcut) {
+                            apply_shortcut(
+                                action,
+                                &ui_webview,
+                                &mut tabs,
+                                &mut tab_order,
+                                &mut active_id,
+                                &mut next_id,
+                                &mut data,
+                            );
+                        }
+                    }
+                    IpcCmd::FindInPage { query, direction } => {
+                        if let Some(wv) = tabs.get(&active_id).and_then(|tab| tab.webview.as_ref()) {
+                            let query = serde_json::to_string(&query).unwrap_or_else(|_| "\"\"".into());
+                            let backwards = direction < 0;
+                            let script = format!(
+                                "window.find({query}, false, {backwards}, false, false, true, false);"
+                            );
+                            let _ = wv.evaluate_script(&script);
+                        }
                     }
                 }
                 layout(&window, &ui_webview, &tabs, active_id, data.settings.sidebar_open);

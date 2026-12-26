@@ -17,6 +17,15 @@ pub struct HistoryEntry {
 }
 
 #[derive(Clone, Serialize, Deserialize)]
+pub struct DownloadEntry {
+    pub title: String,
+    pub url: String,
+    pub path: String,
+    pub status: String,
+    pub timestamp: u64,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub dark_mode: bool,
@@ -39,6 +48,8 @@ pub struct TabSnapshot {
     pub id: u64,
     pub title: String,
     pub url: String,
+    pub loading: bool,
+    pub favicon: String,
 }
 
 pub struct BrowserData {
@@ -46,6 +57,7 @@ pub struct BrowserData {
     pub settings: Settings,
     pub bookmarks: Vec<Bookmark>,
     pub history: Vec<HistoryEntry>,
+    pub downloads: Vec<DownloadEntry>,
 }
 
 impl BrowserData {
@@ -60,7 +72,8 @@ impl BrowserData {
             ]
         });
         let history = read_json(&dir.join("history.json")).unwrap_or_default();
-        Self { dir, settings, bookmarks, history }
+        let downloads = read_json(&dir.join("downloads.json")).unwrap_or_default();
+        Self { dir, settings, bookmarks, history, downloads }
     }
 
     pub fn save_settings(&self) {
@@ -75,10 +88,7 @@ impl BrowserData {
         if url.is_empty() || url.starts_with("mdf://") {
             return;
         }
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
+        let now = now_timestamp();
         if let Some(last) = self.history.first_mut() {
             if last.url == url {
                 if !title.is_empty() {
@@ -99,10 +109,53 @@ impl BrowserData {
         write_json(&self.dir.join("history.json"), &self.history);
     }
 
+    pub fn record_download_started(&mut self, url: &str, path: &Path) {
+        let now = now_timestamp();
+        let title = path.file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("Download")
+            .to_string();
+        self.downloads.insert(0, DownloadEntry {
+            title,
+            url: url.to_string(),
+            path: path.to_string_lossy().into_owned(),
+            status: "Downloading".to_string(),
+            timestamp: now,
+        });
+        self.downloads.truncate(500);
+        self.save_downloads();
+    }
+
+    pub fn record_download_completed(&mut self, url: &str, path: Option<&Path>, success: bool) {
+        let path_text = path.map(|p| p.to_string_lossy().into_owned());
+        let updated = if let Some(download) = self.downloads.iter_mut().find(|download| {
+            download.url == url
+                && (path_text.as_deref().is_none()
+                    || path_text.as_deref() == Some(download.path.as_str()))
+        }) {
+            if let Some(path) = path_text {
+                download.path = path;
+            }
+            download.status = if success { "Completed" } else { "Failed" }.to_string();
+            download.timestamp = now_timestamp();
+            true
+        } else {
+            false
+        };
+        if updated {
+            self.save_downloads();
+        }
+    }
+
+    fn save_downloads(&self) {
+        write_json(&self.dir.join("downloads.json"), &self.downloads);
+    }
+
     pub fn toggle_bookmark(&mut self, title: &str, url: &str) -> bool {
         if url.is_empty() || url.starts_with("mdf://") {
             return false;
         }
+
         if let Some(pos) = self.bookmarks.iter().position(|b| b.url == url) {
             self.bookmarks.remove(pos);
             self.save_bookmarks();
@@ -114,6 +167,13 @@ impl BrowserData {
             true
         }
     }
+}
+
+fn now_timestamp() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 fn data_dir() -> PathBuf {
