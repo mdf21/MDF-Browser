@@ -12,6 +12,7 @@
 - **Keyboard Shortcuts** — Tab, navigation, address bar, sidebar, reload, find, and zoom shortcuts.
 - **Settings Actions** — New tab/window/incognito, history, downloads, bookmarks, browsing-data cleanup, zoom, print, help, and exit.
 - **Firefox-style Settings** — Category sidebar, settings search, download folder, save prompt, private-download cleanup, and file actions.
+- **Accessibility Settings** — Text zoom, font sizing, system colors, contrast, keyboard focus, smooth scrolling, and link underlining.
 - **Find in Page** — Search the active web page with next/previous match controls.
 - **Download Manager** — Downloads are saved to `%USERPROFILE%\Downloads` and tracked in `mdf://downloads`.
 - **Popups and New Tabs** — Links opened with `target="_blank"` stay inside MDF Browser.

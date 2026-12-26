@@ -38,6 +38,18 @@ pub struct Settings {
     pub avif_action: String,
     pub xml_action: String,
     pub jpeg_action: String,
+    pub zoom_text_only: bool,
+    pub default_font_size: usize,
+    pub minimum_font_size: usize,
+    pub use_system_colors: bool,
+    pub override_page_colors: bool,
+    pub contrast_mode: usize,
+    pub keyboard_focus_indicator: bool,
+    pub keyboard_navigation: bool,
+    pub smooth_scrolling: bool,
+    pub always_underline_links: bool,
+    pub text_color: String,
+    pub background_color: String,
 }
 
 impl Default for Settings {
@@ -53,6 +65,18 @@ impl Default for Settings {
             avif_action: "open".into(),
             xml_action: "open".into(),
             jpeg_action: "open".into(),
+            zoom_text_only: false,
+            default_font_size: 16,
+            minimum_font_size: 16,
+            use_system_colors: false,
+            override_page_colors: false,
+            contrast_mode: 0,
+            keyboard_focus_indicator: true,
+            keyboard_navigation: true,
+            smooth_scrolling: true,
+            always_underline_links: false,
+            text_color: "#f5f5f7".into(),
+            background_color: "#1c1c1e".into(),
         }
 
     }

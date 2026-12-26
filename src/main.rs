@@ -50,6 +50,92 @@ fn cleanup_private_downloads(paths: &[std::path::PathBuf]) {
     }
 }
 
+fn accessibility_script(settings: &state::Settings) -> String {
+        let text_color = serde_json::to_string(&settings.text_color).unwrap_or_else(|_| "\"#f5f5f7\"".into());
+        let background_color =
+            serde_json::to_string(&settings.background_color).unwrap_or_else(|_| "\"#1c1c1e\"".into());
+    format!(
+            r#"
+    (() => {{
+      const styleId = 'mdf-accessibility-style';
+      let style = document.getElementById(styleId);
+      if (!style) {{
+        style = document.createElement('style');
+        style.id = styleId;
+        (document.head || document.documentElement).appendChild(style);
+      }}
+      const systemColors = {};
+      const overrideColors = {};
+      const contrastMode = {};
+      const focusIndicator = {};
+      const keyboardNavigation = {};
+      const smoothScrolling = {};
+      const underlineLinks = {};
+      const textColor = {};
+      const backgroundColor = {};
+      style.textContent = `
+        html {{ color-scheme: ${{systemColors ? 'light dark' : 'normal'}}; scroll-behavior: ${{smoothScrolling ? 'smooth' : 'auto'}} !important; }}
+        ${{focusIndicator ? '*:focus {{ outline: 3px solid #0a84ff !important; }}' : ''}}
+        ${{keyboardNavigation ? '*:focus-visible {{ outline: 2px solid #ffbf00 !important; }}' : ''}}
+        ${{underlineLinks ? 'a {{ text-decoration: underline !important; }}' : ''}}
+        ${{overrideColors ? `html, body, body * {{ color: ${{textColor}} !important; background-color: ${{backgroundColor}} !important; border-color: ${{textColor}} !important; }}` : ''}}
+        ${{contrastMode === 1 ? '*:focus {{ outline: 4px solid #ffbf00 !important; }}' : ''}}
+        ${{contrastMode === 2 ? 'html {{ filter: contrast(1.35); }}' : ''}}
+      `;
+      const zoomTextOnly = {};
+      const zoom = {};
+      const defaultFontSize = {};
+      const minimumFontSize = {};
+      document.documentElement.style.fontSize = `${{defaultFontSize}}px`;
+      const originalSizes = window.__mdfOriginalFontSizes || new WeakMap();
+      window.__mdfOriginalFontSizes = originalSizes;
+      const applyTextSizing = () => {{
+        document.querySelectorAll('*').forEach(element => {{
+          let original = originalSizes.get(element);
+          if (!original) {{
+            original = parseFloat(getComputedStyle(element).fontSize) || defaultFontSize;
+            originalSizes.set(element, original);
+          }}
+          let size = zoomTextOnly ? original * zoom : original;
+          size = Math.max(size, minimumFontSize);
+          element.style.fontSize = `${{size}}px`;
+        }});
+      }};
+      applyTextSizing();
+      if (!window.__mdfTextObserver) {{
+        window.__mdfTextObserver = new MutationObserver(applyTextSizing);
+        window.__mdfTextObserver.observe(document.documentElement, {{ childList: true, subtree: true }});
+      }}
+    }})();
+    "#,
+            settings.use_system_colors,
+            settings.override_page_colors,
+            settings.contrast_mode,
+            settings.keyboard_focus_indicator,
+            settings.keyboard_navigation,
+            settings.smooth_scrolling,
+            settings.always_underline_links,
+            text_color,
+            background_color,
+            settings.zoom_text_only,
+            settings.default_zoom,
+            settings.default_font_size,
+            settings.minimum_font_size,
+    )
+}
+
+fn apply_accessibility_settings(
+    tabs: &HashMap<u64, Tab>,
+    settings: &state::Settings,
+) {
+    let script = accessibility_script(settings);
+    for tab in tabs.values() {
+        if let Some(webview) = tab.webview.as_ref() {
+            let _ = webview.evaluate_script(&script);
+        }
+    }
+}
+
 fn rebuild_active_webview(
     window: &tao::window::Window,
     proxy: EventLoopProxy<UserEvent>,
@@ -74,13 +160,7 @@ fn rebuild_active_webview(
         &target,
         incognito,
         zoom,
-        &settings.download_folder,
-        settings.ask_where_save,
-        (
-            &settings.avif_action,
-            &settings.xml_action,
-            &settings.jpeg_action,
-        ),
+        settings,
     ) {
         if let Some(tab) = tabs.get_mut(&active_id) {
             tab.webview = Some(webview);
@@ -108,6 +188,8 @@ enum PageCmd {
         shift: bool,
     },
     Favicon { url: String },
+    ZoomIn,
+    ZoomOut,
 }
 
 #[derive(Deserialize)]
@@ -140,6 +222,18 @@ enum IpcCmd {
     SetAskWhereSave { value: bool },
     SetDeletePrivateDownloads { value: bool },
     SetFileAction { kind: String, value: String },
+    SetDefaultZoom { value: f64 },
+    SetZoomTextOnly { value: bool },
+    SetDefaultFontSize { value: usize },
+    SetMinimumFontSize { value: usize },
+    SetUseSystemColors { value: bool },
+    SetOverridePageColors { value: bool },
+    SetContrastMode { value: usize },
+    SetKeyboardFocusIndicator { value: bool },
+    SetKeyboardNavigation { value: bool },
+    SetSmoothScrolling { value: bool },
+    SetAlwaysUnderlineLinks { value: bool },
+    SetAccessibilityColors { text: String, background: String },
     Shortcut {
         key: String,
         code: String,
@@ -200,6 +294,13 @@ const PAGE_INIT_SCRIPT: &str = r#"
     event.preventDefault();
     window.ipc.postMessage(JSON.stringify(shortcut));
   }, true);
+  window.addEventListener('wheel', event => {
+    if (!event.ctrlKey || event.deltaY === 0) return;
+    event.preventDefault();
+    window.ipc.postMessage(JSON.stringify({
+      cmd: event.deltaY < 0 ? 'zoom_in' : 'zoom_out'
+    }));
+  }, { capture: true, passive: false });
 })();
 "#;
 
@@ -489,9 +590,7 @@ fn build_tab_webview(
     target: &str,
     incognito: bool,
     zoom: f64,
-    download_folder: &str,
-    ask_where_save: bool,
-    file_actions: (&str, &str, &str),
+    settings: &state::Settings,
 ) -> wry::Result<WebView> {
     let nav_proxy = proxy.clone();
     let title_proxy = proxy.clone();
@@ -501,16 +600,19 @@ fn build_tab_webview(
     let popup_proxy_for_download = popup_proxy.clone();
     let download_started_proxy = proxy.clone();
     let download_completed_proxy = proxy.clone();
-    let download_folder = download_folder.to_string();
-    let avif_action = file_actions.0.to_string();
-    let xml_action = file_actions.1.to_string();
-    let jpeg_action = file_actions.2.to_string();
+    let download_folder = settings.download_folder.clone();
+    let avif_action = settings.avif_action.clone();
+    let xml_action = settings.xml_action.clone();
+    let jpeg_action = settings.jpeg_action.clone();
+    let ask_where_save = settings.ask_where_save;
+    let accessibility_script = accessibility_script(settings);
 
     let webview = WebViewBuilder::new()
         .with_url(target)
         .with_incognito(incognito)
         .with_hotkeys_zoom(false)
         .with_initialization_script(PAGE_INIT_SCRIPT)
+        .with_initialization_script(&accessibility_script)
         .with_navigation_handler(move |url| {
             let _ = nav_proxy.send_event(UserEvent::Navigated { id, url });
             true
@@ -536,6 +638,24 @@ fn build_tab_webview(
                 }
                 PageCmd::Favicon { url } => {
                     let _ = page_proxy.send_event(UserEvent::FaviconChanged { id, url });
+                }
+                PageCmd::ZoomIn => {
+                    let _ = page_proxy.send_event(UserEvent::Shortcut(Shortcut {
+                        key: String::new(),
+                        code: "Equal".into(),
+                        ctrl: true,
+                        alt: false,
+                        shift: false,
+                    }));
+                }
+                PageCmd::ZoomOut => {
+                    let _ = page_proxy.send_event(UserEvent::Shortcut(Shortcut {
+                        key: String::new(),
+                        code: "Minus".into(),
+                        ctrl: true,
+                        alt: false,
+                        shift: false,
+                    }));
                 }
             }
         })
@@ -763,13 +883,7 @@ fn main() {
                     &target,
                     incognito,
                     zoom,
-                    &data.settings.download_folder,
-                    data.settings.ask_where_save,
-                    (
-                        &data.settings.avif_action,
-                        &data.settings.xml_action,
-                        &data.settings.jpeg_action,
-                    ),
+                    &data.settings,
                 ).ok();
                 tabs.insert(id, Tab {
                     id,
@@ -861,13 +975,7 @@ fn main() {
                                     &target,
                                     incognito,
                                     tab.zoom,
-                                    &data.settings.download_folder,
-                                    data.settings.ask_where_save,
-                                    (
-                                        &data.settings.avif_action,
-                                        &data.settings.xml_action,
-                                        &data.settings.jpeg_action,
-                                    ),
+                                    &data.settings,
                                 ) {
                                     tab.webview = Some(wv);
                                 }
@@ -954,6 +1062,61 @@ fn main() {
                             &data.settings,
                         );
                     }
+                    IpcCmd::SetDefaultZoom { value } => {
+                        data.settings.default_zoom = value;
+                        data.save_settings();
+                        if let Some(tab) = tabs.get_mut(&active_id) {
+                            tab.zoom = value;
+                            if let Some(webview) = tab.webview.as_ref() {
+                                let _ = webview.zoom(value);
+                            }
+                        }
+                    }
+                    IpcCmd::SetZoomTextOnly { value } => {
+                        data.settings.zoom_text_only = value;
+                        data.save_settings();
+                    }
+                    IpcCmd::SetDefaultFontSize { value } => {
+                        data.settings.default_font_size = value;
+                        data.save_settings();
+                    }
+                    IpcCmd::SetMinimumFontSize { value } => {
+                        data.settings.minimum_font_size = value;
+                        data.save_settings();
+                    }
+                    IpcCmd::SetUseSystemColors { value } => {
+                        data.settings.use_system_colors = value;
+                        data.save_settings();
+                    }
+                    IpcCmd::SetOverridePageColors { value } => {
+                        data.settings.override_page_colors = value;
+                        data.save_settings();
+                    }
+                    IpcCmd::SetContrastMode { value } => {
+                        data.settings.contrast_mode = value;
+                        data.save_settings();
+                    }
+                    IpcCmd::SetKeyboardFocusIndicator { value } => {
+                        data.settings.keyboard_focus_indicator = value;
+                        data.save_settings();
+                    }
+                    IpcCmd::SetKeyboardNavigation { value } => {
+                        data.settings.keyboard_navigation = value;
+                        data.save_settings();
+                    }
+                    IpcCmd::SetSmoothScrolling { value } => {
+                        data.settings.smooth_scrolling = value;
+                        data.save_settings();
+                    }
+                    IpcCmd::SetAlwaysUnderlineLinks { value } => {
+                        data.settings.always_underline_links = value;
+                        data.save_settings();
+                    }
+                    IpcCmd::SetAccessibilityColors { text, background } => {
+                        data.settings.text_color = text;
+                        data.settings.background_color = background;
+                        data.save_settings();
+                    }
                     IpcCmd::DragWindow => {
                         let _ = window.drag_window();
                     }
@@ -1036,6 +1199,7 @@ fn main() {
                         }
                     }
                 }
+                apply_accessibility_settings(&tabs, &data.settings);
                 layout(&window, &ui_webview, &tabs, active_id, data.settings.sidebar_open);
                 sync_ui(&ui_webview, &tabs, &tab_order, active_id, &data);
             }

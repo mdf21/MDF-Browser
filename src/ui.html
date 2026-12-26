@@ -734,13 +734,30 @@
       delete_private_downloads_on_close: false,
       avif_action: 'open',
       xml_action: 'open',
-      jpeg_action: 'open'
+      jpeg_action: 'open',
+      zoom_text_only: false,
+      default_font_size: 16,
+      minimum_font_size: 16,
+      use_system_colors: false,
+      override_page_colors: false,
+      contrast_mode: 0,
+      keyboard_focus_indicator: true,
+      keyboard_navigation: true,
+      smooth_scrolling: true,
+      always_underline_links: false,
+      text_color: '#f5f5f7',
+      background_color: '#1c1c1e'
     }
   };
   let settingsCategory = 'downloads';
+  let accessibilityAdvanced = false;
 
   function send(payload) {
     if (window.ipc) window.ipc.postMessage(JSON.stringify(payload));
+  }
+
+  function setAccessibilityColors(text, background) {
+    send({ cmd: 'set_accessibility_colors', text, background });
   }
 
   const settingsCategories = [
@@ -758,6 +775,11 @@
 
   function selectSettingsCategory(category) {
     settingsCategory = category;
+    renderSettings();
+  }
+
+  function toggleAccessibilityAdvanced() {
+    accessibilityAdvanced = !accessibilityAdvanced;
     renderSettings();
   }
 
@@ -806,6 +828,95 @@
         <div class="settings-panel">
           <div class="setting-row"><span>Theme</span><button class="pill-btn" onclick="send({cmd:'set_dark',value:${!s.dark_mode}})">${s.dark_mode ? 'Dark Mode' : 'Light Mode'}</button></div>
           <div class="setting-row"><span>Default zoom</span><div class="zoom-controls"><button onclick="send({cmd:'zoom_out'})">−</button><span class="zoom-level">${Math.round(s.default_zoom * 100)}%</span><button onclick="send({cmd:'zoom_in'})">+</button><button onclick="send({cmd:'zoom_reset'})">↺</button></div></div>
+        </div>`;
+    }
+    if (category === 'accessibility') {
+      return `<h1 class="settings-title">Accessibility</h1>
+        <div class="settings-panel">
+          <h2>Zoom</h2>
+          <div class="setting-row">
+            <span>Default zoom</span>
+            <select onchange="send({cmd:'set_default_zoom',value:Number(this.value)})">
+              ${[0.5,0.75,1,1.1,1.25,1.5,1.75,2,2.5,3].map(value =>
+                `<option value="${value}" ${s.default_zoom===value?'selected':''}>${Math.round(value*100)}%</option>`
+              ).join('')}
+            </select>
+          </div>
+          <label class="settings-check">
+            <input type="checkbox" ${s.zoom_text_only?'checked':''} onchange="send({cmd:'set_zoom_text_only',value:this.checked})">
+            Zoom text only
+          </label>
+        </div>
+        <div class="settings-panel">
+          <h2>Fonts</h2>
+          <div class="setting-row">
+            <span>Default font size</span>
+            <select onchange="send({cmd:'set_default_font_size',value:Number(this.value)})">
+              ${[12,14,16,18,20,22,24].map(value =>
+                `<option value="${value}" ${s.default_font_size===value?'selected':''}>${value}</option>`
+              ).join('')}
+            </select>
+          </div>
+          <div class="setting-row">
+            <span>Minimum font size</span>
+            <select onchange="send({cmd:'set_minimum_font_size',value:Number(this.value)})">
+              ${[10,12,14,16,18,20,24].map(value =>
+                `<option value="${value}" ${s.minimum_font_size===value?'selected':''}>${value}</option>`
+              ).join('')}
+            </select>
+          </div>
+          <button class="pill-btn" onclick="toggleAccessibilityAdvanced()">Advanced settings</button>
+          ${accessibilityAdvanced ? `
+            <div class="settings-panel" style="margin-top:14px">
+              <h2>Manage colors</h2>
+              <div class="setting-row"><span>Text color</span><input type="color" value="${esc(s.text_color)}" onchange="setAccessibilityColors(this.value,document.querySelector('#accessibility-background').value)"></div>
+              <div class="setting-row"><span>Background color</span><input id="accessibility-background" type="color" value="${esc(s.background_color)}" onchange="setAccessibilityColors(document.querySelector('[type=color]').value,this.value)"></div>
+            </div>` : ''}
+        </div>
+        <div class="settings-panel">
+          <h2>Colors</h2>
+          <label class="settings-check">
+            <input type="checkbox" ${s.use_system_colors?'checked':''} onchange="send({cmd:'set_use_system_colors',value:this.checked})">
+            Use system colors
+          </label>
+          <label class="settings-check">
+            <input type="checkbox" ${s.override_page_colors?'checked':''} onchange="send({cmd:'set_override_page_colors',value:this.checked})">
+            Override colors specified by the page with your selections
+          </label>
+          <div class="setting-row">
+            <span>Contrast colors</span>
+            <select onchange="send({cmd:'set_contrast_mode',value:Number(this.value)})">
+              <option value="0" ${s.contrast_mode===0?'selected':''}>Never</option>
+              <option value="1" ${s.contrast_mode===1?'selected':''}>Only with keyboard focus</option>
+              <option value="2" ${s.contrast_mode===2?'selected':''}>Always</option>
+            </select>
+          </div>
+        </div>
+        <div class="settings-panel">
+          <h2>Keyboard navigation and scrolling</h2>
+          <label class="settings-check">
+            <input type="checkbox" ${s.keyboard_focus_indicator?'checked':''} onchange="send({cmd:'set_keyboard_focus_indicator',value:this.checked})">
+            Show a focus indicator for keyboard navigation
+          </label>
+          <label class="settings-check">
+            <input type="checkbox" ${s.keyboard_navigation?'checked':''} onchange="send({cmd:'set_keyboard_navigation',value:this.checked})">
+            Use the keyboard to navigate pages
+          </label>
+          <label class="settings-check">
+            <input type="checkbox" ${s.smooth_scrolling?'checked':''} onchange="send({cmd:'set_smooth_scrolling',value:this.checked})">
+            Use smooth scrolling
+          </label>
+        </div>
+        <div class="settings-panel">
+          <h2>Motion and tab styling</h2>
+          <label class="settings-check">
+            <input type="checkbox" ${s.always_underline_links?'checked':''} onchange="send({cmd:'set_always_underline_links',value:this.checked})">
+            Always underline links
+          </label>
+          <label class="settings-check">
+            <input type="checkbox" ${s.smooth_scrolling?'checked':''} onchange="send({cmd:'set_smooth_scrolling',value:this.checked})">
+            Use smooth scrolling
+          </label>
         </div>`;
     }
     if (category === 'search') {
@@ -910,6 +1021,12 @@
     });
     event.preventDefault();
   }, true);
+
+  document.addEventListener('wheel', event => {
+    if (!event.ctrlKey || event.deltaY === 0) return;
+    send({ cmd: event.deltaY < 0 ? 'zoom_in' : 'zoom_out' });
+    event.preventDefault();
+  }, { capture: true, passive: false });
 
   window.syncState = function(next) {
     state = next;
