@@ -32,6 +32,12 @@ pub struct Settings {
     pub search_engine: usize,
     pub sidebar_open: bool,
     pub default_zoom: f64,
+    pub download_folder: String,
+    pub ask_where_save: bool,
+    pub delete_private_downloads_on_close: bool,
+    pub avif_action: String,
+    pub xml_action: String,
+    pub jpeg_action: String,
 }
 
 impl Default for Settings {
@@ -41,8 +47,24 @@ impl Default for Settings {
             search_engine: 0,
             sidebar_open: false,
             default_zoom: 1.0,
+            download_folder: default_download_folder(),
+            ask_where_save: false,
+            delete_private_downloads_on_close: false,
+            avif_action: "open".into(),
+            xml_action: "open".into(),
+            jpeg_action: "open".into(),
         }
+
     }
+}
+
+fn default_download_folder() -> String {
+    std::env::var_os("USERPROFILE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| std::env::temp_dir())
+        .join("Downloads")
+        .to_string_lossy()
+        .into_owned()
 }
 
 #[derive(Clone, Serialize)]

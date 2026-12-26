@@ -34,7 +34,58 @@ enum UserEvent {
     OpenInTab { url: String },
     DownloadStarted { url: String, path: std::path::PathBuf },
     DownloadCompleted { url: String, path: Option<std::path::PathBuf>, success: bool },
+    DownloadStartedPrivate { path: std::path::PathBuf },
+    DownloadCompletedPrivate { path: Option<std::path::PathBuf> },
     Shortcut(Shortcut),
+}
+
+fn cleanup_private_downloads(paths: &[std::path::PathBuf]) {
+    for path in paths {
+        if path.is_file() {
+            if let Err(error) = std::fs::remove_file(path) {
+                eprintln!("Failed to remove private download {}: {error}", path.display());
+            }
+
+        }
+    }
+}
+
+fn rebuild_active_webview(
+    window: &tao::window::Window,
+    proxy: EventLoopProxy<UserEvent>,
+    tabs: &mut HashMap<u64, Tab>,
+    active_id: u64,
+    incognito: bool,
+    settings: &state::Settings,
+) {
+    let Some(tab) = tabs.get(&active_id) else { return };
+    if tab.url.starts_with("mdf://") {
+        return;
+    }
+    let target = tab.url.clone();
+    let zoom = tab.zoom;
+    if let Some(tab) = tabs.get_mut(&active_id) {
+        tab.webview = None;
+    }
+    if let Ok(webview) = build_tab_webview(
+        window,
+        proxy,
+        active_id,
+        &target,
+        incognito,
+        zoom,
+        &settings.download_folder,
+        settings.ask_where_save,
+        (
+            &settings.avif_action,
+            &settings.xml_action,
+            &settings.jpeg_action,
+        ),
+    ) {
+        if let Some(tab) = tabs.get_mut(&active_id) {
+            tab.webview = Some(webview);
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -85,6 +136,10 @@ enum IpcCmd {
     ZoomIn,
     ZoomOut,
     ZoomReset,
+    BrowseDownloadFolder,
+    SetAskWhereSave { value: bool },
+    SetDeletePrivateDownloads { value: bool },
+    SetFileAction { kind: String, value: String },
     Shortcut {
         key: String,
         code: String,
@@ -312,12 +367,8 @@ fn apply_shortcut(
     }
 }
 
-fn download_path(url: &str) -> std::path::PathBuf {
-    let base = std::env::var_os("USERPROFILE")
-        .map(std::path::PathBuf::from)
-        .and_then(|path| Some(path.join("Downloads")))
-        .or_else(|| std::env::current_dir().ok().map(|path| path.join("Downloads")))
-        .unwrap_or_else(|| std::env::temp_dir().join("Downloads"));
+fn download_path_in(url: &str, folder: &std::path::Path) -> std::path::PathBuf {
+    let base = folder;
     let _ = std::fs::create_dir_all(&base);
 
     let raw_name = url
@@ -337,6 +388,84 @@ fn download_path(url: &str) -> std::path::PathBuf {
         counter += 1;
     }
     target
+}
+
+fn browse_download_folder() -> Option<std::path::PathBuf> {
+    let script = r#"
+Add-Type -AssemblyName System.Windows.Forms
+$dialog = New-Object System.Windows.Forms.FolderBrowserDialog
+$dialog.Description = 'Choose MDF Browser download folder'
+$dialog.ShowNewFolderButton = $true
+if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
+    [Console]::Write($dialog.SelectedPath)
+}
+"#;
+    run_powershell_dialog(script)
+}
+
+fn choose_download_path(initial_path: &std::path::Path) -> Option<std::path::PathBuf> {
+    let directory = initial_path.parent().unwrap_or_else(|| std::path::Path::new("."));
+    let filename = initial_path.file_name().and_then(|name| name.to_str()).unwrap_or("download");
+    let script = format!(
+        r#"
+Add-Type -AssemblyName System.Windows.Forms
+$dialog = New-Object System.Windows.Forms.SaveFileDialog
+$dialog.InitialDirectory = '{}'
+$dialog.FileName = '{}'
+$dialog.OverwritePrompt = $true
+if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {{
+    [Console]::Write($dialog.FileName)
+}}
+"#,
+        directory.to_string_lossy().replace('\'', "''"),
+        filename.replace('\'', "''")
+    );
+    run_powershell_dialog(&script)
+}
+
+fn run_powershell_dialog(script: &str) -> Option<std::path::PathBuf> {
+    let mut encoded = Vec::new();
+    for unit in script.encode_utf16() {
+        encoded.extend_from_slice(&unit.to_le_bytes());
+    }
+    let command = base64_encode(&encoded);
+    let output = std::process::Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-EncodedCommand", &command])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let path = String::from_utf8(output.stdout).ok()?.trim().to_string();
+    (!path.is_empty()).then(|| std::path::PathBuf::from(path))
+}
+
+fn base64_encode(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] =
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut output = String::with_capacity((bytes.len() + 2) / 3 * 4);
+    for chunk in bytes.chunks(3) {
+        let mut value = 0u32;
+        for (index, byte) in chunk.iter().enumerate() {
+            value |= (*byte as u32) << (16 - index * 8);
+        }
+        let bits = chunk.len() * 8;
+        for index in 0..4 {
+            let offset = index * 6;
+            let digit = if offset < bits {
+                let shift = 18 - offset;
+                ((value >> shift) & 0x3f) as usize
+            } else {
+                64
+            };
+            output.push(if digit == 64 {
+                '='
+            } else {
+                TABLE[digit] as char
+            });
+        }
+    }
+    output
 }
 
 fn spawn_browser_window(incognito: bool) {
@@ -360,14 +489,22 @@ fn build_tab_webview(
     target: &str,
     incognito: bool,
     zoom: f64,
+    download_folder: &str,
+    ask_where_save: bool,
+    file_actions: (&str, &str, &str),
 ) -> wry::Result<WebView> {
     let nav_proxy = proxy.clone();
     let title_proxy = proxy.clone();
     let loading_proxy = proxy.clone();
     let page_proxy = proxy.clone();
     let popup_proxy = proxy.clone();
+    let popup_proxy_for_download = popup_proxy.clone();
     let download_started_proxy = proxy.clone();
     let download_completed_proxy = proxy.clone();
+    let download_folder = download_folder.to_string();
+    let avif_action = file_actions.0.to_string();
+    let xml_action = file_actions.1.to_string();
+    let jpeg_action = file_actions.2.to_string();
 
     let webview = WebViewBuilder::new()
         .with_url(target)
@@ -403,24 +540,60 @@ fn build_tab_webview(
             }
         })
         .with_new_window_req_handler(move |url| {
-            let _ = popup_proxy.send_event(UserEvent::OpenInTab { url });
+            let _ = popup_proxy_for_download.send_event(UserEvent::OpenInTab { url });
             false
         })
         .with_download_started_handler(move |url, path| {
-            let target = download_path(&url);
+            let extension = url
+                .split(['?', '#'])
+                .next()
+                .and_then(|value| value.rsplit('.').next())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let action = match extension.as_str() {
+                "avif" => avif_action.as_str(),
+                "xml" => xml_action.as_str(),
+                "jpg" | "jpeg" => jpeg_action.as_str(),
+                _ => "save",
+            };
+            if action == "open" {
+                let _ = popup_proxy.send_event(UserEvent::OpenInTab { url });
+                return false;
+            }
+            let initial = download_path_in(&url, std::path::Path::new(&download_folder));
+            let target = if ask_where_save {
+                match choose_download_path(&initial) {
+                    Some(path) => path,
+                    None => return false,
+                }
+            } else {
+                initial
+            };
             *path = target.clone();
-            let _ = download_started_proxy.send_event(UserEvent::DownloadStarted {
-                url,
-                path: target,
-            });
+            if incognito {
+                let _ = download_started_proxy.send_event(
+                    UserEvent::DownloadStartedPrivate { path: target },
+                );
+            } else {
+                let _ = download_started_proxy.send_event(UserEvent::DownloadStarted {
+                    url,
+                    path: target,
+                });
+            }
             true
         })
         .with_download_completed_handler(move |url, path, success| {
-            let _ = download_completed_proxy.send_event(UserEvent::DownloadCompleted {
-                url,
-                path,
-                success,
-            });
+            if incognito {
+                let _ = download_completed_proxy.send_event(
+                    UserEvent::DownloadCompletedPrivate { path },
+                );
+            } else {
+                let _ = download_completed_proxy.send_event(UserEvent::DownloadCompleted {
+                    url,
+                    path,
+                    success,
+                });
+            }
         })
         .build_as_child(window)?;
     let _ = webview.zoom(zoom);
@@ -449,6 +622,7 @@ fn main() {
         .expect("Failed to create UI WebView");
 
     let mut data = BrowserData::load();
+    let mut private_download_paths = Vec::new();
     let mut next_id: u64 = 1;
     let mut tabs: HashMap<u64, Tab> = HashMap::new();
     let mut tab_order: Vec<u64> = Vec::new();
@@ -534,6 +708,9 @@ fn main() {
 
         match event {
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
+                if incognito && data.settings.delete_private_downloads_on_close {
+                    cleanup_private_downloads(&private_download_paths);
+                }
                 *control_flow = ControlFlow::Exit;
             }
             Event::WindowEvent { event: WindowEvent::Resized(_), .. } => {
@@ -544,6 +721,16 @@ fn main() {
                     t.url = url.clone();
                     data.record_history(t.title.clone(), url);
                     sync_ui(&ui_webview, &tabs, &tab_order, active_id, &data);
+                }
+            }
+            Event::UserEvent(UserEvent::DownloadStartedPrivate { path, .. }) => {
+                private_download_paths.push(path);
+            }
+            Event::UserEvent(UserEvent::DownloadCompletedPrivate { path, .. }) => {
+                if let Some(path) = path {
+                    if !private_download_paths.contains(&path) {
+                        private_download_paths.push(path);
+                    }
                 }
             }
             Event::UserEvent(UserEvent::TitleChanged { id, title }) => {
@@ -576,6 +763,13 @@ fn main() {
                     &target,
                     incognito,
                     zoom,
+                    &data.settings.download_folder,
+                    data.settings.ask_where_save,
+                    (
+                        &data.settings.avif_action,
+                        &data.settings.xml_action,
+                        &data.settings.jpeg_action,
+                    ),
                 ).ok();
                 tabs.insert(id, Tab {
                     id,
@@ -667,6 +861,13 @@ fn main() {
                                     &target,
                                     incognito,
                                     tab.zoom,
+                                    &data.settings.download_folder,
+                                    data.settings.ask_where_save,
+                                    (
+                                        &data.settings.avif_action,
+                                        &data.settings.xml_action,
+                                        &data.settings.jpeg_action,
+                                    ),
                                 ) {
                                     tab.webview = Some(wv);
                                 }
@@ -706,12 +907,62 @@ fn main() {
                         data.settings.search_engine = value;
                         data.save_settings();
                     }
+                    IpcCmd::BrowseDownloadFolder => {
+                        if let Some(folder) = browse_download_folder() {
+                            data.settings.download_folder = folder.to_string_lossy().into_owned();
+                            data.save_settings();
+                            rebuild_active_webview(
+                                &window,
+                                proxy.clone(),
+                                &mut tabs,
+                                active_id,
+                                incognito,
+                                &data.settings,
+                            );
+                        }
+                    }
+                    IpcCmd::SetAskWhereSave { value } => {
+                        data.settings.ask_where_save = value;
+                        data.save_settings();
+                        rebuild_active_webview(
+                            &window,
+                            proxy.clone(),
+                            &mut tabs,
+                            active_id,
+                            incognito,
+                            &data.settings,
+                        );
+                    }
+                    IpcCmd::SetDeletePrivateDownloads { value } => {
+                        data.settings.delete_private_downloads_on_close = value;
+                        data.save_settings();
+                    }
+                    IpcCmd::SetFileAction { kind, value } => {
+                        match kind.as_str() {
+                            "avif" => data.settings.avif_action = value,
+                            "xml" => data.settings.xml_action = value,
+                            "jpeg" => data.settings.jpeg_action = value,
+                            _ => {}
+                        }
+                        data.save_settings();
+                        rebuild_active_webview(
+                            &window,
+                            proxy.clone(),
+                            &mut tabs,
+                            active_id,
+                            incognito,
+                            &data.settings,
+                        );
+                    }
                     IpcCmd::DragWindow => {
                         let _ = window.drag_window();
                     }
                     IpcCmd::MinimizeWindow => window.set_minimized(true),
                     IpcCmd::MaximizeWindow => window.set_maximized(!window.is_maximized()),
                     IpcCmd::CloseWindow => {
+                        if incognito && data.settings.delete_private_downloads_on_close {
+                            cleanup_private_downloads(&private_download_paths);
+                        }
                         *control_flow = ControlFlow::Exit;
                         return;
                     }
