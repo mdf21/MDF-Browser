@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>MDF Browser</title>
+<style>
+  :root {
+    --bg: #080b10;
+    --bar: #0c1017;
+    --panel: #121824;
+    --field: #172030;
+    --hover: #1f2b3f;
+    --border: #25334a;
+    --text: #edf2f7;
+    --dim: #8ea0b8;
+    --accent-a: #2468ff;
+    --accent-b: #2ee6d0;
+    --sidebar-w: 240px;
+    --toolbar-h: 52px;
+  }
+  body.light {
+    --bg: #e9eff7;
+    --bar: #dce5f2;
+    --panel: #f4f7fc;
+    --field: #ffffff;
+    --hover: #cfdced;
+    --border: #bac8db;
+    --text: #16202e;
+    --dim: #52647d;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+  body {
+    font-family: "Segoe UI", system-ui, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    height: 100vh;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  /* Top Toolbar */
+  .toolbar {
+    height: var(--toolbar-h);
+    background: var(--bar);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 12px;
+    flex-shrink: 0;
+  }
+  .btn {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    border: none;
+    background: transparent;
+    color: var(--text);
+    font-size: 16px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: background 0.15s;
+  }
+  .btn:hover { background: var(--hover); }
+  .btn.active { color: var(--accent-b); }
+  .addr-wrap {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    background: var(--field);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 0 12px;
+    height: 36px;
+    transition: border-color 0.15s;
+  }
+  .addr-wrap:focus-within { border-color: var(--accent-a); }
+  #addr {
+    flex: 1;
+    background: transparent;
+    border: none;
+    outline: none;
+    color: var(--text);
+    font-size: 13.5px;
+    user-select: text;
+  }
+  /* Workspace */
+  .main { flex: 1; display: flex; min-height: 0; }
+  /* Vertical Sidebar */
+  .sidebar {
+    width: var(--sidebar-w);
+    background: var(--bar);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    padding: 10px 8px;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .sidebar.hidden { display: none; }
+  .new-tab-btn {
+    width: 100%;
+    padding: 9px 12px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: linear-gradient(135deg, rgba(36,104,255,0.18), rgba(46,230,208,0.12));
+    color: var(--text);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    text-align: left;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .new-tab-btn:hover { border-color: var(--accent-a); }
+  .tabs-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
+  .tab {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: 10px;
+    cursor: pointer;
+    font-size: 13px;
+    color: var(--dim);
+    transition: background 0.12s, color 0.12s;
+  }
+  .tab:hover { background: var(--hover); color: var(--text); }
+  .tab.active {
+    background: var(--field);
+    color: var(--text);
+    border-left: 3px solid var(--accent-b);
+  }
+  .tab-title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tab-close {
+    opacity: 0.5;
+    font-size: 14px;
+    padding: 0 4px;
+    border-radius: 6px;
+  }
+  .tab-close:hover { opacity: 1; background: rgba(255,80,80,0.25); }
+  .side-footer {
+    border-top: 1px solid var(--border);
+    padding-top: 8px;
+    display: flex;
+    justify-content: space-around;
+  }
+  /* Internal Content Area */
+  .content {
+    flex: 1;
+    position: relative;
+    overflow-y: auto;
+    background: radial-gradient(circle at 20% 15%, rgba(36,104,255,0.16), transparent 45%),
+                radial-gradient(circle at 80% 75%, rgba(46,230,208,0.12), transparent 50%),
+                var(--bg);
+    padding: 40px 28px;
+  }
+  .home-box { max-width: 680px; margin: 48px auto 0; text-align: center; }
+  .clock { font-size: 64px; font-weight: 300; letter-spacing: -2px; }
+  .greeting { color: var(--dim); font-size: 15px; margin-bottom: 28px; }
+  .home-search {
+    display: flex;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 6px 14px;
+    box-shadow: 0 12px 32px rgba(0,0,0,0.25);
+  }
+  .home-search input {
+    flex: 1;
+    background: transparent;
+    border: none;
+    outline: none;
+    color: var(--text);
+    font-size: 15px;
+    padding: 10px 4px;
+    user-select: text;
+  }
+  .tiles {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+    gap: 12px;
+    margin-top: 28px;
+  }
+  .tile {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 16px 10px;
+    cursor: pointer;
+    text-align: center;
+    transition: transform 0.12s, border-color 0.12s;
+  }
+  .tile:hover { transform: translateY(-2px); border-color: var(--accent-b); }
+  .tile-title { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .page-card {
+    max-width: 720px;
+    margin: 0 auto;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 24px;
+  }
+  .page-card h2 { margin-bottom: 16px; font-size: 20px; }
+  .list-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 10px 12px;
+    border-radius: 10px;
+    cursor: pointer;
+    gap: 12px;
+  }
+  .list-row:hover { background: var(--hover); }
+  .list-url { color: var(--dim); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 340px; }
+  .setting-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 14px 0;
+    border-bottom: 1px solid var(--border);
+  }
+  select, .pill-btn {
+    background: var(--field);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 6px 12px;
+    cursor: pointer;
+  }
+</style>
+</head>
+<body>
+  <div class="toolbar">
+    <button class="btn" title="Toggle Sidebar" onclick="send({cmd:'toggle_sidebar'})">☰</button>
+    <button class="btn" title="Back" onclick="send({cmd:'back'})">←</button>
+    <button class="btn" title="Forward" onclick="send({cmd:'forward'})">→</button>
+    <button class="btn" title="Reload" onclick="send({cmd:'reload'})">↻</button>
+    <button class="btn" title="Home" onclick="send({cmd:'navigate', url:'mdf://home'})">⌂</button>
+    <div class="addr-wrap">
+      <input id="addr" type="text" placeholder="Search or enter web address..." onkeydown="if(event.key==='Enter'){send({cmd:'navigate', url:this.value});this.blur();}">
+    </div>
+    <button id="star-btn" class="btn" title="Bookmark" onclick="send({cmd:'toggle_bookmark'})">☆</button>
+    <button class="btn" title="Bookmarks" onclick="send({cmd:'navigate', url:'mdf://bookmarks'})">★</button>
+    <button class="btn" title="History" onclick="send({cmd:'navigate', url:'mdf://history'})">🕒</button>
+    <button class="btn" title="Settings" onclick="send({cmd:'navigate', url:'mdf://settings'})">⚙</button>
+  </div>
+  <div class="main">
+    <aside id="sidebar" class="sidebar">
+      <button class="new-tab-btn" onclick="send({cmd:'new_tab'})">+ New Tab</button>
+      <div id="tabs" class="tabs-list"></div>
+      <div class="side-footer">
+        <button class="btn" title="Bookmarks" onclick="send({cmd:'navigate', url:'mdf://bookmarks'})">★</button>
+        <button class="btn" title="History" onclick="send({cmd:'navigate', url:'mdf://history'})">🕒</button>
+        <button class="btn" title="Settings" onclick="send({cmd:'navigate', url:'mdf://settings'})">⚙</button>
+      </div>
+    </aside>
+    <main id="content" class="content"></main>
+  </div>
+
+<script>
+  let state = { tabs: [], active_id: 0, bookmarks: [], history: [], settings: { dark_mode: true, search_engine: 0, sidebar_open: true } };
+
+  function send(payload) {
+    if (window.ipc) window.ipc.postMessage(JSON.stringify(payload));
+  }
+
+  window.syncState = function(next) {
+    state = next;
+    document.body.classList.toggle('light', !state.settings.dark_mode);
+    document.getElementById('sidebar').classList.toggle('hidden', !state.settings.sidebar_open);
+
+    const active = state.tabs.find(t => t.id === state.active_id) || state.tabs[0];
+    const addr = document.getElementById('addr');
+    if (active && document.activeElement !== addr) {
+      addr.value = active.url === 'mdf://home' ? '' : active.url;
+    }
+    const isBookmarked = active && state.bookmarks.some(b => b.url === active.url);
+    const star = document.getElementById('star-btn');
+    star.textContent = isBookmarked ? '★' : '☆';
+    star.classList.toggle('active', !!isBookmarked);
+
+    const tabsEl = document.getElementById('tabs');
+    tabsEl.innerHTML = '';
+    for (const t of state.tabs) {
+      const el = document.createElement('div');
+      el.className = 'tab' + (t.id === state.active_id ? ' active' : '');
+      el.onclick = () => send({ cmd: 'select_tab', id: t.id });
+      const title = document.createElement('span');
+      title.className = 'tab-title';
+      title.textContent = t.title || 'New Tab';
+      const close = document.createElement('span');
+      close.className = 'tab-close';
+      close.textContent = '×';
+      close.onclick = (e) => { e.stopPropagation(); send({ cmd: 'close_tab', id: t.id }); };
+      el.append(title, close);
+      tabsEl.appendChild(el);
+    }
+
+    renderInternal(active ? active.url : 'mdf://home');
+  };
+
+  function renderInternal(url) {
+    const content = document.getElementById('content');
+    if (!url.startsWith('mdf://')) {
+      content.innerHTML = '';
+      return;
+    }
+    if (url === 'mdf://bookmarks') {
+      let rows = state.bookmarks.map(b =>
+        `<div class="list-row" onclick="send({cmd:'navigate', url:${JSON.stringify(b.url)}})">
+          <span>${esc(b.title)}</span><span class="list-url">${esc(b.url)}</span>
+        </div>`
+      ).join('') || '<p style="color:var(--dim)">No bookmarks yet.</p>';
+      content.innerHTML = `<div class="page-card"><h2>Bookmarks</h2>${rows}</div>`;
+    } else if (url === 'mdf://history') {
+      let rows = state.history.map(h =>
+        `<div class="list-row" onclick="send({cmd:'navigate', url:${JSON.stringify(h.url)}})">
+          <span>${esc(h.title || h.url)}</span><span class="list-url">${esc(h.url)}</span>
+        </div>`
+      ).join('') || '<p style="color:var(--dim)">History is empty.</p>';
+      content.innerHTML = `<div class="page-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px">
+          <h2>History</h2>
+          <button class="pill-btn" onclick="send({cmd:'clear_history'})">Clear History</button>
+        </div>${rows}</div>`;
+    } else if (url === 'mdf://settings') {
+      content.innerHTML = `<div class="page-card"><h2>Settings</h2>
+        <div class="setting-row">
+          <span>Appearance</span>
+          <button class="pill-btn" onclick="send({cmd:'set_dark', value:${!state.settings.dark_mode}})">${state.settings.dark_mode ? 'Dark Mode' : 'Light Mode'}</button>
+        </div>
+        <div class="setting-row">
+          <span>Default Search Engine</span>
+          <select onchange="send({cmd:'set_engine', value:Number(this.value)})">
+            <option value="0" ${state.settings.search_engine===0?'selected':''}>Google</option>
+            <option value="1" ${state.settings.search_engine===1?'selected':''}>DuckDuckGo</option>
+            <option value="2" ${state.settings.search_engine===2?'selected':''}>Bing</option>
+          </select>
+        </div>
+        <div class="setting-row">
+          <span>About</span>
+          <span style="color:var(--dim)">MDF Browser v0.1.0 · Clean-Room Rust</span>
+        </div>
+      </div>`;
+    } else {
+      const now = new Date();
+      const time = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      const tiles = state.bookmarks.slice(0, 8).map(b =>
+        `<div class="tile" onclick="send({cmd:'navigate', url:${JSON.stringify(b.url)}})">
+          <div class="tile-title">${esc(b.title)}</div>
+        </div>`
+      ).join('');
+      content.innerHTML = `<div class="home-box">
+        <div class="clock">${time}</div>
+        <div class="greeting">MDF Browser · Fast &amp; Lightweight</div>
+        <div class="home-search">
+          <input type="text" placeholder="Search the web or enter URL..." onkeydown="if(event.key==='Enter')send({cmd:'navigate', url:this.value})">
+        </div>
+        <div class="tiles">${tiles}</div>
+      </div>`;
+    }
+  }
+
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+  }
+</script>
+</body>
+</html>

@@ -1,0 +1,31 @@
+name: Build MDF Browser
+
+on:
+  push:
+    branches: ['main']
+    tags: ['v*']
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        shell: pwsh
+        run: rustup default stable
+
+      - name: Test and Build
+        shell: pwsh
+        run: |
+          cargo test
+          cargo build --release
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target\release\mdf-browser.exe dist\MDF-Browser.exe -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mdf-browser
+          path: dist/MDF-Browser.exe
+          if-no-files-found: error
