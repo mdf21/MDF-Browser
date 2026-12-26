@@ -12,6 +12,9 @@ serde_json = "1"
 tao = "0.30"
 wry = "0.47"
 
+[build-dependencies]
+winres = "0.1"
+
 [profile.release]
 opt-level = "s"
 lto = "thin"

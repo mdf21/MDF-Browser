@@ -19,7 +19,9 @@ use wry::{
     Rect, WebView, WebViewBuilder,
 };
 
-const TOOLBAR_H: f64 = 52.0;
+const TOOLBAR_H: f64 = 48.0;
+const TABBAR_H: f64 = 34.0;
+const TOP_CHROME_H: f64 = TOOLBAR_H + TABBAR_H;
 const SIDEBAR_W: f64 = 240.0;
 
 #[derive(Debug)]
@@ -129,8 +131,8 @@ fn main() {
         });
         let sx = if sidebar_open { SIDEBAR_W } else { 0.0 };
         let content_rect = Rect {
-            position: LogicalPosition::new(sx, TOOLBAR_H).into(),
-            size: WrySize::new((size.width - sx).max(1.0), (size.height - TOOLBAR_H).max(1.0)).into(),
+            position: LogicalPosition::new(sx, TOP_CHROME_H).into(),
+            size: WrySize::new((size.width - sx).max(1.0), (size.height - TOP_CHROME_H).max(1.0)).into(),
         };
         for (id, tab) in tabs {
             if let Some(wv) = &tab.webview {

@@ -29,7 +29,7 @@ impl Default for Settings {
         Self {
             dark_mode: true,
             search_engine: 0,
-            sidebar_open: true,
+            sidebar_open: false,
         }
     }
 }
