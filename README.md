@@ -10,7 +10,7 @@
 - **Built-in Pages** — `mdf://home`, `mdf://bookmarks`, `mdf://history`, `mdf://downloads`, and `mdf://settings`.
 - **Search Engines** — Google, DuckDuckGo, and Bing support with automatic URL resolution.
 - **Keyboard Shortcuts** — Tab, navigation, address bar, sidebar, reload, find, and zoom shortcuts.
-- **Chrome-style Menu** — New tab/window/incognito, history, downloads, bookmarks, browsing-data cleanup, zoom, print, settings, help, and exit.
+- **Settings Actions** — New tab/window/incognito, history, downloads, bookmarks, browsing-data cleanup, zoom, print, help, and exit.
 - **Find in Page** — Search the active web page with next/previous match controls.
 - **Download Manager** — Downloads are saved to `%USERPROFILE%\Downloads` and tracked in `mdf://downloads`.
 - **Popups and New Tabs** — Links opened with `target="_blank"` stay inside MDF Browser.
