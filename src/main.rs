@@ -78,6 +78,13 @@ enum IpcCmd {
     MinimizeWindow,
     MaximizeWindow,
     CloseWindow,
+    NewWindow,
+    IncognitoWindow,
+    ClearBrowsingData,
+    Print,
+    ZoomIn,
+    ZoomOut,
+    ZoomReset,
     Shortcut {
         key: String,
         code: String,
@@ -121,7 +128,7 @@ const PAGE_INIT_SCRIPT: &str = r#"
     reportFavicon();
   }
   window.addEventListener('keydown', event => {
-    const ctrlCodes = ['KeyT', 'KeyW', 'Tab', 'KeyL', 'KeyR', 'KeyB', 'KeyF', 'Equal', 'Minus', 'Digit0'];
+    const ctrlCodes = ['KeyT', 'KeyW', 'Tab', 'KeyL', 'KeyR', 'KeyB', 'KeyF', 'KeyJ', 'KeyP', 'Equal', 'Minus', 'Digit0'];
     const altCodes = ['ArrowLeft', 'ArrowRight'];
     const supported = event.code === 'F5'
       || (event.ctrlKey && ctrlCodes.includes(event.code))
@@ -151,6 +158,8 @@ enum ShortcutAction {
     Forward,
     ToggleSidebar,
     Find,
+    OpenDownloads,
+    Print,
     ZoomIn,
     ZoomOut,
     ZoomReset,
@@ -166,6 +175,8 @@ fn shortcut_action(shortcut: &Shortcut) -> Option<ShortcutAction> {
             "KeyR" => Some(ShortcutAction::Reload),
             "KeyB" => Some(ShortcutAction::ToggleSidebar),
             "KeyF" => Some(ShortcutAction::Find),
+            "KeyJ" => Some(ShortcutAction::OpenDownloads),
+            "KeyP" => Some(ShortcutAction::Print),
             "Equal" => Some(ShortcutAction::ZoomIn),
             "Minus" => Some(ShortcutAction::ZoomOut),
             "Digit0" => Some(ShortcutAction::ZoomReset),
@@ -258,6 +269,16 @@ fn apply_shortcut(
         ShortcutAction::Find => {
             let _ = ui_webview.evaluate_script("showFindBar();");
         }
+        ShortcutAction::OpenDownloads => {
+            let _ = ui_webview.evaluate_script(
+                "send({cmd:'navigate',url:'mdf://downloads'});",
+            );
+        }
+        ShortcutAction::Print => {
+            if let Some(wv) = tabs.get(active_id).and_then(|tab| tab.webview.as_ref()) {
+                let _ = wv.print();
+            }
+        }
         ShortcutAction::ZoomIn => {
             if let Some(tab) = tabs.get_mut(active_id) {
                 tab.zoom = (tab.zoom + 0.1).min(3.0);
@@ -312,11 +333,26 @@ fn download_path(url: &str) -> std::path::PathBuf {
     target
 }
 
+fn spawn_browser_window(incognito: bool) {
+    let Ok(executable) = std::env::current_exe() else {
+        eprintln!("Failed to locate MDF Browser executable");
+        return;
+    };
+    let mut command = std::process::Command::new(executable);
+    if incognito {
+        command.arg("--incognito");
+    }
+    if let Err(error) = command.spawn() {
+        eprintln!("Failed to open MDF Browser window: {error}");
+    }
+}
+
 fn build_tab_webview(
     window: &tao::window::Window,
     proxy: EventLoopProxy<UserEvent>,
     id: u64,
     target: &str,
+    incognito: bool,
 ) -> wry::Result<WebView> {
     let nav_proxy = proxy.clone();
     let title_proxy = proxy.clone();
@@ -328,6 +364,7 @@ fn build_tab_webview(
 
     WebViewBuilder::new()
         .with_url(target)
+        .with_incognito(incognito)
         .with_hotkeys_zoom(false)
         .with_initialization_script(PAGE_INIT_SCRIPT)
         .with_navigation_handler(move |url| {
@@ -384,6 +421,7 @@ fn build_tab_webview(
 fn main() {
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy: EventLoopProxy<UserEvent> = event_loop.create_proxy();
+    let incognito = std::env::args().any(|arg| arg == "--incognito");
 
     let window = WindowBuilder::new()
         .with_title("MDF Browser")
@@ -437,6 +475,7 @@ fn main() {
                 url: t.url.clone(),
                 loading: t.loading,
                 favicon: t.favicon.clone(),
+                zoom: t.zoom,
             })
             .collect();
         let payload = UiPayload {
@@ -520,7 +559,7 @@ fn main() {
                 let id = next_id;
                 next_id += 1;
                 let target = resolve_input(&url, SearchEngine::from_index(data.settings.search_engine));
-                let webview = build_tab_webview(&window, proxy.clone(), id, &target).ok();
+                let webview = build_tab_webview(&window, proxy.clone(), id, &target, incognito).ok();
                 tabs.insert(id, Tab {
                     id,
                     title: "New Tab".into(),
@@ -597,13 +636,20 @@ fn main() {
                                     "mdf://history" => "History",
                                     "mdf://settings" => "Settings",
                                     "mdf://downloads" => "Downloads",
+                                    "mdf://help" => "Help",
                                     _ => "Home",
                                 }
                                 .into();
                             } else if let Some(wv) = &tab.webview {
                                 let _ = wv.load_url(&target);
                             } else {
-                                if let Ok(wv) = build_tab_webview(&window, proxy.clone(), tab.id, &target) {
+                                if let Ok(wv) = build_tab_webview(
+                                    &window,
+                                    proxy.clone(),
+                                    tab.id,
+                                    &target,
+                                    incognito,
+                                ) {
                                     tab.webview = Some(wv);
                                 }
                             }
@@ -650,6 +696,51 @@ fn main() {
                     IpcCmd::CloseWindow => {
                         *control_flow = ControlFlow::Exit;
                         return;
+                    }
+                    IpcCmd::NewWindow => {
+                        spawn_browser_window(false);
+                    }
+                    IpcCmd::IncognitoWindow => {
+                        spawn_browser_window(true);
+                    }
+                    IpcCmd::ClearBrowsingData => data.clear_browsing_data(),
+                    IpcCmd::Print => {
+                        if let Some(wv) = tabs.get(&active_id).and_then(|tab| tab.webview.as_ref()) {
+                            let _ = wv.print();
+                        }
+                    }
+                    IpcCmd::ZoomIn => {
+                        apply_shortcut(
+                            ShortcutAction::ZoomIn,
+                            &ui_webview,
+                            &mut tabs,
+                            &mut tab_order,
+                            &mut active_id,
+                            &mut next_id,
+                            &mut data,
+                        );
+                    }
+                    IpcCmd::ZoomOut => {
+                        apply_shortcut(
+                            ShortcutAction::ZoomOut,
+                            &ui_webview,
+                            &mut tabs,
+                            &mut tab_order,
+                            &mut active_id,
+                            &mut next_id,
+                            &mut data,
+                        );
+                    }
+                    IpcCmd::ZoomReset => {
+                        apply_shortcut(
+                            ShortcutAction::ZoomReset,
+                            &ui_webview,
+                            &mut tabs,
+                            &mut tab_order,
+                            &mut active_id,
+                            &mut next_id,
+                            &mut data,
+                        );
                     }
                     IpcCmd::Shortcut { key, code, ctrl, alt, shift } => {
                         let shortcut = Shortcut { key, code, ctrl, alt, shift };

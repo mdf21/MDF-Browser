@@ -50,6 +50,7 @@ pub struct TabSnapshot {
     pub url: String,
     pub loading: bool,
     pub favicon: String,
+    pub zoom: f64,
 }
 
 pub struct BrowserData {
@@ -107,6 +108,13 @@ impl BrowserData {
     pub fn clear_history(&mut self) {
         self.history.clear();
         write_json(&self.dir.join("history.json"), &self.history);
+    }
+
+    pub fn clear_browsing_data(&mut self) {
+        self.history.clear();
+        self.downloads.clear();
+        write_json(&self.dir.join("history.json"), &self.history);
+        self.save_downloads();
     }
 
     pub fn record_download_started(&mut self, url: &str, path: &Path) {
