@@ -46,6 +46,10 @@ enum IpcCmd {
     ClearHistory,
     SetDark { value: bool },
     SetEngine { value: usize },
+    DragWindow,
+    MinimizeWindow,
+    MaximizeWindow,
+    CloseWindow,
 }
 
 struct Tab {
@@ -71,6 +75,7 @@ fn main() {
     let window = WindowBuilder::new()
         .with_title("MDF Browser")
         .with_inner_size(LogicalSize::new(1200.0, 780.0))
+        .with_decorations(false)
         .build(&event_loop)
         .expect("Failed to create main window");
 
@@ -264,6 +269,15 @@ fn main() {
                     IpcCmd::SetEngine { value } => {
                         data.settings.search_engine = value;
                         data.save_settings();
+                    }
+                    IpcCmd::DragWindow => {
+                        let _ = window.drag_window();
+                    }
+                    IpcCmd::MinimizeWindow => window.set_minimized(true),
+                    IpcCmd::MaximizeWindow => window.set_maximized(!window.is_maximized()),
+                    IpcCmd::CloseWindow => {
+                        *control_flow = ControlFlow::Exit;
+                        return;
                     }
                 }
                 layout(&window, &ui_webview, &tabs, active_id, data.settings.sidebar_open);
