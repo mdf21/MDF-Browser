@@ -64,7 +64,7 @@ struct UiPayload<'a> {
 
 fn main() {
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
-    let proxy: EventLoopProxy<UserEvent> = event_loop.proxy();
+    let proxy: EventLoopProxy<UserEvent> = event_loop.create_proxy();
 
     let window = WindowBuilder::new()
         .with_title("MDF Browser")
