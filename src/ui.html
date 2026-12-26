@@ -222,6 +222,28 @@
     white-space: nowrap;
     text-align: center;
   }
+  .tab-new {
+    width: 26px;
+    height: 26px;
+    border: none;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--dim);
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .tab-new:hover { background: var(--hover); color: var(--text); }
+  .tab-new svg {
+    width: 14px;
+    height: 14px;
+    stroke: currentColor;
+    fill: none;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+  }
 
   /* Workspace */
   .main { flex: 1; display: flex; min-height: 0; }
@@ -468,9 +490,6 @@
         <button class="btn" title="Settings" onclick="send({cmd:'navigate', url:'mdf://settings'})">
           <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
         </button>
-        <button class="btn" title="New Tab" onclick="send({cmd:'new_tab'})">
-          <svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-        </button>
       </div>
     </div>
     <div id="findbar" class="findbar" hidden>
@@ -588,6 +607,14 @@
       ht.textContent = t.title || 'Start Page';
       h.append(hc, ht);
       tabbar.appendChild(h);
+      if (t.id === state.active_id) {
+        const newTab = document.createElement('button');
+        newTab.className = 'tab-new';
+        newTab.title = 'New Tab';
+        newTab.onclick = () => send({ cmd: 'new_tab' });
+        newTab.innerHTML = '<svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>';
+        tabbar.appendChild(newTab);
+      }
 
       const s = document.createElement('div');
       s.className = 'stab' + (t.id === state.active_id ? ' active' : '');
