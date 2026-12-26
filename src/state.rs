@@ -50,6 +50,20 @@ pub struct Settings {
     pub always_underline_links: bool,
     pub text_color: String,
     pub background_color: String,
+    pub search_suggestions: bool,
+    pub address_bar_suggestions: bool,
+    pub search_bar_suggestions: bool,
+    pub search_suggestions_private: bool,
+    pub search_suggestions_new_tab: bool,
+    pub suggest_history: bool,
+    pub suggest_bookmarks: bool,
+    pub suggest_open_tabs: bool,
+    pub google_enabled: bool,
+    pub duckduckgo_enabled: bool,
+    pub bing_enabled: bool,
+    pub wikipedia_enabled: bool,
+    pub yahoo_enabled: bool,
+    pub yandex_enabled: bool,
 }
 
 impl Default for Settings {
@@ -77,6 +91,20 @@ impl Default for Settings {
             always_underline_links: false,
             text_color: "#f5f5f7".into(),
             background_color: "#1c1c1e".into(),
+            search_suggestions: true,
+            address_bar_suggestions: true,
+            search_bar_suggestions: true,
+            search_suggestions_private: false,
+            search_suggestions_new_tab: true,
+            suggest_history: true,
+            suggest_bookmarks: true,
+            suggest_open_tabs: true,
+            google_enabled: true,
+            duckduckgo_enabled: true,
+            bing_enabled: true,
+            wikipedia_enabled: true,
+            yahoo_enabled: true,
+            yandex_enabled: true,
         }
 
     }

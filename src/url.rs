@@ -5,6 +5,9 @@ pub enum SearchEngine {
     Google = 0,
     DuckDuckGo = 1,
     Bing = 2,
+    Wikipedia = 3,
+    Yahoo = 4,
+    Yandex = 5,
 }
 
 impl SearchEngine {
@@ -12,6 +15,9 @@ impl SearchEngine {
         match idx {
             1 => Self::DuckDuckGo,
             2 => Self::Bing,
+            3 => Self::Wikipedia,
+            4 => Self::Yahoo,
+            5 => Self::Yandex,
             _ => Self::Google,
         }
     }
@@ -22,6 +28,9 @@ impl SearchEngine {
             Self::Google => format!("https://www.google.com/search?q={encoded}"),
             Self::DuckDuckGo => format!("https://duckduckgo.com/?q={encoded}"),
             Self::Bing => format!("https://www.bing.com/search?q={encoded}"),
+            Self::Wikipedia => format!("https://en.wikipedia.org/w/index.php?search={encoded}"),
+            Self::Yahoo => format!("https://search.yahoo.com/search?p={encoded}"),
+            Self::Yandex => format!("https://yandex.com/search/?text={encoded}"),
         }
     }
 }
@@ -113,6 +122,10 @@ mod tests {
         assert_eq!(resolve_input("localhost:8080/app", SearchEngine::Google), "http://localhost:8080/app");
         assert_eq!(resolve_input("192.168.1.1", SearchEngine::Google), "http://192.168.1.1");
         assert_eq!(resolve_input("192.168.10.1", SearchEngine::Google), "http://192.168.10.1");
+        assert_eq!(
+            resolve_input("rust lang", SearchEngine::Wikipedia),
+            "https://en.wikipedia.org/w/index.php?search=rust+lang"
+        );
         assert_eq!(
             resolve_input("rust lang", SearchEngine::DuckDuckGo),
             "https://duckduckgo.com/?q=rust+lang"

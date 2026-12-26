@@ -122,6 +122,7 @@
 
   /* Centered Capsule Address Bar */
   .addr-wrap {
+    position: relative;
     display: flex;
     align-items: center;
     background: var(--field);
@@ -132,6 +133,48 @@
     gap: 6px;
     transition: border-color 0.15s, box-shadow 0.15s, background 0.15s;
   }
+  .addr-suggestions {
+    position: absolute;
+    top: calc(100% + 5px);
+    left: 0;
+    width: 100%;
+    padding: 5px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--panel);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+    z-index: 30;
+  }
+  .addr-suggestions[hidden] { display: none; }
+  .suggestion-row {
+    width: 100%;
+    border: none;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--text);
+    cursor: pointer;
+    padding: 8px 10px;
+    text-align: left;
+    font-size: 12px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .suggestion-row:hover { background: var(--hover); }
+  .home-search { position: relative; }
+  .home-suggestions {
+    position: absolute;
+    top: calc(100% + 5px);
+    left: 0;
+    right: 0;
+    padding: 5px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--panel);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+    z-index: 20;
+  }
+  .home-suggestions[hidden] { display: none; }
   .addr-wrap:focus-within {
     border-color: var(--focus);
     box-shadow: 0 0 0 3px rgba(10, 132, 255, 0.22);
@@ -667,7 +710,8 @@
 
       <div class="addr-wrap">
         <svg class="addr-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.2" y2="16.2"/></svg>
-        <input id="addr" type="text" placeholder="Search or enter website name" onkeydown="if(event.key==='Enter'){send({cmd:'navigate', url:this.value});this.blur();}">
+        <input id="addr" type="text" placeholder="Search or enter website name" oninput="updateAddressSuggestions(this.value)" onfocus="updateAddressSuggestions(this.value)" onkeydown="addressKeydown(event)" onblur="setTimeout(hideAddressSuggestions,150)">
+        <div id="addr-suggestions" class="addr-suggestions" hidden></div>
         <button class="addr-reload" title="Reload" onclick="send({cmd:'reload'})">
           <svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
         </button>
@@ -735,6 +779,20 @@
       avif_action: 'open',
       xml_action: 'open',
       jpeg_action: 'open',
+      search_suggestions: true,
+      address_bar_suggestions: true,
+      search_bar_suggestions: true,
+      search_suggestions_private: false,
+      search_suggestions_new_tab: true,
+      suggest_history: true,
+      suggest_bookmarks: true,
+      suggest_open_tabs: true,
+      google_enabled: true,
+      duckduckgo_enabled: true,
+      bing_enabled: true,
+      wikipedia_enabled: true,
+      yahoo_enabled: true,
+      yandex_enabled: true,
       zoom_text_only: false,
       default_font_size: 16,
       minimum_font_size: 16,
@@ -749,11 +807,113 @@
       background_color: '#1c1c1e'
     }
   };
+  state.incognito = false;
   let settingsCategory = 'downloads';
   let accessibilityAdvanced = false;
 
   function send(payload) {
     if (window.ipc) window.ipc.postMessage(JSON.stringify(payload));
+  }
+
+  function engineSearchUrl(engine, query) {
+    const encoded = encodeURIComponent(query);
+    switch (engine) {
+      case 0: return `https://www.google.com/search?q=${encoded}`;
+      case 1: return `https://duckduckgo.com/?q=${encoded}`;
+      case 2: return `https://www.bing.com/search?q=${encoded}`;
+      case 3: return `https://en.wikipedia.org/w/index.php?search=${encoded}`;
+      case 4: return `https://search.yahoo.com/search?p=${encoded}`;
+      case 5: return `https://yandex.com/search/?text=${encoded}`;
+      default: return `https://www.google.com/search?q=${encoded}`;
+    }
+  }
+
+  function suggestionItems(query, includeAddressBar) {
+    const s = state.settings;
+    if (!s.search_suggestions || (state.incognito && !s.search_suggestions_private)) return [];
+    if (includeAddressBar && !s.address_bar_suggestions) return [];
+    if (!includeAddressBar && !s.search_bar_suggestions) return [];
+    if (!includeAddressBar && !s.search_suggestions_new_tab) return [];
+    const normalized = query.trim().toLower();
+    if (!normalized) return [];
+    const items = [];
+    const add = (label, value) => {
+      if (items.some(item => item.value === value)) return;
+      items.push({ label, value });
+    };
+    if (s.suggest_history) {
+      state.history.filter(item => (item.title || item.url).toLowerCase().includes(normalized))
+        .slice(0, 3).forEach(item => add(item.title || item.url, item.url));
+    }
+    if (s.suggest_bookmarks) {
+      state.bookmarks.filter(item => (item.title || item.url).toLowerCase().includes(normalized))
+        .slice(0, 3).forEach(item => add(item.title || item.url, item.url));
+    }
+    if (s.suggest_open_tabs) {
+      state.tabs.filter(item => (item.title || item.url).toLowerCase().includes(normalized))
+        .slice(0, 3).forEach(item => add(item.title || item.url, item.url));
+    }
+    searchEngineOptions().filter(engine => s[engine.enabled]).slice(0, 3).forEach(engine => {
+      add(`Search ${engine.label} for "${query}"`, engineSearchUrl(engine.id, query));
+    });
+    return items.slice(0, 8);
+  }
+
+  function renderSuggestions(containerId, query, includeAddressBar) {
+    const container = document.getElementById(containerId);
+    if (!container) return;
+    const items = suggestionItems(query, includeAddressBar);
+    container.innerHTML = items.map(item =>
+      `<button class="suggestion-row" onmousedown="event.preventDefault()" onclick='selectSuggestion(${JSON.stringify(item.value).replace(/'/g,'&#39;')})'>${esc(item.label)}</button>`
+    ).join('');
+    container.hidden = items.length === 0;
+  }
+
+  function selectSuggestion(value) {
+    const addr = document.getElementById('addr');
+    const home = document.getElementById('home-search');
+    if (addr) {
+      addr.value = value;
+      addr.blur();
+    }
+    if (home) home.value = value;
+    send({ cmd: 'navigate', url: value });
+    hideAddressSuggestions();
+    const homeSuggestions = document.getElementById('home-suggestions');
+    if (homeSuggestions) homeSuggestions.hidden = true;
+  }
+
+  function updateAddressSuggestions(query) {
+    renderSuggestions('addr-suggestions', query, true);
+  }
+
+  function hideAddressSuggestions() {
+    const box = document.getElementById('addr-suggestions');
+    if (box) box.hidden = true;
+  }
+
+  function addressKeydown(event) {
+    if (event.key === 'Enter') {
+      send({ cmd: 'navigate', url: event.target.value });
+      event.target.blur();
+      hideAddressSuggestions();
+    } else if (event.key === 'Escape') {
+      hideAddressSuggestions();
+    }
+  }
+
+  function updateHomeSuggestions(query) {
+    renderSuggestions('home-suggestions', query, false);
+  }
+
+  function selectHomeSuggestion(value) {
+    const input = document.getElementById('home-search');
+    if (input) {
+      input.value = value;
+      send({ cmd: 'navigate', url: value });
+    }
+    const box = document.getElementById('home-suggestions');
+    if (box) box.hidden = true;
   }
 
   function setAccessibilityColors(text, background) {
@@ -792,6 +952,17 @@
       .map(([id, label]) =>
         `<button class="settings-nav-item ${settingsCategory === id ? 'active' : ''}" onclick="selectSettingsCategory('${id}')">${label}</button>`
       ).join('');
+  }
+
+  function searchEngineOptions() {
+    return [
+      { id: 0, label: 'Google', enabled: 'google_enabled' },
+      { id: 1, label: 'DuckDuckGo', enabled: 'duckduckgo_enabled' },
+      { id: 2, label: 'Bing', enabled: 'bing_enabled' },
+      { id: 3, label: 'Wikipedia', enabled: 'wikipedia_enabled' },
+      { id: 4, label: 'Yahoo', enabled: 'yahoo_enabled' },
+      { id: 5, label: 'Yandex', enabled: 'yandex_enabled' }
+    ];
   }
 
   function settingsPanel(category) {
@@ -920,13 +1091,41 @@
         </div>`;
     }
     if (category === 'search') {
+      const enabledEngines = searchEngineOptions().filter(engine => s[engine.enabled]);
       return `<h1 class="settings-title">Search</h1>
         <div class="settings-panel">
-          <div class="setting-row"><span>Default Search Engine</span><select onchange="send({cmd:'set_engine',value:Number(this.value)})">
-            <option value="0" ${s.search_engine===0?'selected':''}>Google</option>
-            <option value="1" ${s.search_engine===1?'selected':''}>DuckDuckGo</option>
-            <option value="2" ${s.search_engine===2?'selected':''}>Bing</option>
+          <h2>Search engines</h2>
+          <div class="setting-row"><span>Default search engine</span><select onchange="send({cmd:'set_engine',value:Number(this.value)})">
+            ${enabledEngines.map(engine => `<option value="${engine.id}" ${s.search_engine===engine.id?'selected':''}>${engine.label}</option>`).join('')}
           </select></div>
+        </div>
+        <div class="settings-panel">
+          <h2>Search suggestions</h2>
+          <label class="settings-check"><input type="checkbox" ${s.search_suggestions?'checked':''} onchange="send({cmd:'set_search_suggestions',value:this.checked})">Provide search suggestions</label>
+        </div>
+        <div class="settings-panel">
+          <h2>Address bar suggestions</h2>
+          <label class="settings-check"><input type="checkbox" ${s.address_bar_suggestions?'checked':''} onchange="send({cmd:'set_address_bar_suggestions',value:this.checked})">Show search suggestions in the address bar</label>
+          <label class="settings-check"><input type="checkbox" ${s.search_suggestions_private?'checked':''} onchange="send({cmd:'set_search_suggestions_private',value:this.checked})">Show search suggestions in private windows</label>
+          <label class="settings-check"><input type="checkbox" ${s.search_suggestions_new_tab?'checked':''} onchange="send({cmd:'set_search_suggestions_new_tab',value:this.checked})">Show search suggestions on new tabs</label>
+          <label class="settings-check"><input type="checkbox" ${s.suggest_history?'checked':''} onchange="send({cmd:'set_suggest_history',value:this.checked})">Suggest pages from browsing history</label>
+          <label class="settings-check"><input type="checkbox" ${s.suggest_bookmarks?'checked':''} onchange="send({cmd:'set_suggest_bookmarks',value:this.checked})">Suggest pages from bookmarks</label>
+          <label class="settings-check"><input type="checkbox" ${s.suggest_open_tabs?'checked':''} onchange="send({cmd:'set_suggest_open_tabs',value:this.checked})">Suggest open tabs</label>
+          <div class="settings-table" style="margin-top:12px">
+            ${searchEngineOptions().map(engine =>
+              `<div class="settings-table-row">
+                <span>${engine.label}</span>
+                <label class="settings-check" style="justify-content:flex-end">
+                  <input type="checkbox" ${s[engine.enabled]?'checked':''} onchange="send({cmd:'set_search_engine_enabled',engine:${engine.id},value:this.checked})">
+                  Enabled
+                </label>
+              </div>`
+            ).join('')}
+          </div>
+        </div>
+        <div class="settings-panel">
+          <h2>Search bar suggestions</h2>
+          <label class="settings-check"><input type="checkbox" ${s.search_bar_suggestions?'checked':''} onchange="send({cmd:'set_search_bar_suggestions',value:this.checked})">Show search suggestions in the search bar</label>
         </div>`;
     }
     if (category === 'privacy' || category === 'permissions') {
@@ -1156,7 +1355,8 @@
           </div>
         </div>
         <div class="home-search">
-          <input type="text" placeholder="Search or enter website name" onkeydown="if(event.key==='Enter'){send({cmd:'navigate', url:this.value});}">
+          <input id="home-search" type="text" placeholder="Search or enter website name" oninput="updateHomeSuggestions(this.value)" onfocus="updateHomeSuggestions(this.value)" onkeydown="if(event.key==='Enter'){send({cmd:'navigate', url:this.value});}" onblur="setTimeout(()=>document.getElementById('home-suggestions').hidden=true,150)">
+          <div id="home-suggestions" class="home-suggestions" hidden></div>
         </div>
         <div class="section-title">Favorites</div>
         <div class="tiles">${tiles}</div>

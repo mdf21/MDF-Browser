@@ -234,6 +234,15 @@ enum IpcCmd {
     SetSmoothScrolling { value: bool },
     SetAlwaysUnderlineLinks { value: bool },
     SetAccessibilityColors { text: String, background: String },
+    SetSearchSuggestions { value: bool },
+    SetAddressBarSuggestions { value: bool },
+    SetSearchBarSuggestions { value: bool },
+    SetSearchSuggestionsPrivate { value: bool },
+    SetSearchSuggestionsNewTab { value: bool },
+    SetSuggestHistory { value: bool },
+    SetSuggestBookmarks { value: bool },
+    SetSuggestOpenTabs { value: bool },
+    SetSearchEngineEnabled { engine: usize, value: bool },
     Shortcut {
         key: String,
         code: String,
@@ -262,6 +271,7 @@ struct UiPayload<'a> {
     history: &'a [state::HistoryEntry],
     downloads: &'a [DownloadEntry],
     settings: &'a state::Settings,
+    incognito: bool,
 }
 
 const PAGE_INIT_SCRIPT: &str = r#"
@@ -768,7 +778,8 @@ fn main() {
                    tabs: &HashMap<u64, Tab>,
                    order: &[u64],
                    active_id: u64,
-                   data: &BrowserData| {
+                   data: &BrowserData,
+                   incognito: bool| {
         let snapshots = order
             .iter()
             .filter_map(|id| tabs.get(id))
@@ -788,6 +799,7 @@ fn main() {
             history: &data.history,
             downloads: &data.downloads,
             settings: &data.settings,
+            incognito,
         };
         if let Ok(json) = serde_json::to_string(&payload) {
             let _ = ui.evaluate_script(&format!("if(window.syncState)window.syncState({json});"));
@@ -821,7 +833,7 @@ fn main() {
     };
 
     layout(&window, &ui_webview, &tabs, active_id, data.settings.sidebar_open);
-    sync_ui(&ui_webview, &tabs, &tab_order, active_id, &data);
+    sync_ui(&ui_webview, &tabs, &tab_order, active_id, &data, incognito);
 
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
@@ -840,7 +852,7 @@ fn main() {
                 if let Some(t) = tabs.get_mut(&id) {
                     t.url = url.clone();
                     data.record_history(t.title.clone(), url);
-                    sync_ui(&ui_webview, &tabs, &tab_order, active_id, &data);
+                    sync_ui(&ui_webview, &tabs, &tab_order, active_id, &data, incognito);
                 }
             }
             Event::UserEvent(UserEvent::DownloadStartedPrivate { path, .. }) => {
@@ -856,19 +868,19 @@ fn main() {
             Event::UserEvent(UserEvent::TitleChanged { id, title }) => {
                 if let Some(t) = tabs.get_mut(&id) {
                     t.title = title;
-                    sync_ui(&ui_webview, &tabs, &tab_order, active_id, &data);
+                    sync_ui(&ui_webview, &tabs, &tab_order, active_id, &data, incognito);
                 }
             }
             Event::UserEvent(UserEvent::LoadingChanged { id, loading }) => {
                 if let Some(tab) = tabs.get_mut(&id) {
                     tab.loading = loading;
-                    sync_ui(&ui_webview, &tabs, &tab_order, active_id, &data);
+                    sync_ui(&ui_webview, &tabs, &tab_order, active_id, &data, incognito);
                 }
             }
             Event::UserEvent(UserEvent::FaviconChanged { id, url }) => {
                 if let Some(tab) = tabs.get_mut(&id) {
                     tab.favicon = url;
-                    sync_ui(&ui_webview, &tabs, &tab_order, active_id, &data);
+                    sync_ui(&ui_webview, &tabs, &tab_order, active_id, &data, incognito);
                 }
             }
             Event::UserEvent(UserEvent::OpenInTab { url }) => {
@@ -897,15 +909,15 @@ fn main() {
                 tab_order.push(id);
                 active_id = id;
                 layout(&window, &ui_webview, &tabs, active_id, data.settings.sidebar_open);
-                sync_ui(&ui_webview, &tabs, &tab_order, active_id, &data);
+                sync_ui(&ui_webview, &tabs, &tab_order, active_id, &data, incognito);
             }
             Event::UserEvent(UserEvent::DownloadStarted { url, path }) => {
                 data.record_download_started(&url, &path);
-                sync_ui(&ui_webview, &tabs, &tab_order, active_id, &data);
+                sync_ui(&ui_webview, &tabs, &tab_order, active_id, &data, incognito);
             }
             Event::UserEvent(UserEvent::DownloadCompleted { url, path, success }) => {
                 data.record_download_completed(&url, path.as_deref(), success);
-                sync_ui(&ui_webview, &tabs, &tab_order, active_id, &data);
+                sync_ui(&ui_webview, &tabs, &tab_order, active_id, &data, incognito);
             }
             Event::UserEvent(UserEvent::Shortcut(shortcut)) => {
                 if let Some(action) = shortcut_action(&shortcut) {
@@ -920,7 +932,7 @@ fn main() {
                     );
                 }
                 layout(&window, &ui_webview, &tabs, active_id, data.settings.sidebar_open);
-                sync_ui(&ui_webview, &tabs, &tab_order, active_id, &data);
+                sync_ui(&ui_webview, &tabs, &tab_order, active_id, &data, incognito);
             }
             Event::UserEvent(UserEvent::Ipc(raw)) => {
                 let Ok(cmd) = serde_json::from_str::<IpcCmd>(&raw) else { return };
@@ -1013,6 +1025,71 @@ fn main() {
                     }
                     IpcCmd::SetEngine { value } => {
                         data.settings.search_engine = value;
+                        data.save_settings();
+                    }
+                    IpcCmd::SetSearchSuggestions { value } => {
+                        data.settings.search_suggestions = value;
+                        data.save_settings();
+                    }
+                    IpcCmd::SetAddressBarSuggestions { value } => {
+                        data.settings.address_bar_suggestions = value;
+                        data.save_settings();
+                    }
+                    IpcCmd::SetSearchBarSuggestions { value } => {
+                        data.settings.search_bar_suggestions = value;
+                        data.save_settings();
+                    }
+                    IpcCmd::SetSearchSuggestionsPrivate { value } => {
+                        data.settings.search_suggestions_private = value;
+                        data.save_settings();
+                    }
+                    IpcCmd::SetSearchSuggestionsNewTab { value } => {
+                        data.settings.search_suggestions_new_tab = value;
+                        data.save_settings();
+                    }
+                    IpcCmd::SetSuggestHistory { value } => {
+                        data.settings.suggest_history = value;
+                        data.save_settings();
+                    }
+                    IpcCmd::SetSuggestBookmarks { value } => {
+                        data.settings.suggest_bookmarks = value;
+                        data.save_settings();
+                    }
+                    IpcCmd::SetSuggestOpenTabs { value } => {
+                        data.settings.suggest_open_tabs = value;
+                        data.save_settings();
+                    }
+                    IpcCmd::SetSearchEngineEnabled { engine, value } => {
+                        let enabled = [
+                            data.settings.google_enabled,
+                            data.settings.duckduckgo_enabled,
+                            data.settings.bing_enabled,
+                            data.settings.wikipedia_enabled,
+                            data.settings.yahoo_enabled,
+                            data.settings.yandex_enabled,
+                        ];
+                        let enabled_count = enabled.iter().filter(|&&item| item).count();
+                        if value || enabled_count > 1 {
+                            match engine {
+                                0 => data.settings.google_enabled = value,
+                                1 => data.settings.duckduckgo_enabled = value,
+                                2 => data.settings.bing_enabled = value,
+                                3 => data.settings.wikipedia_enabled = value,
+                                4 => data.settings.yahoo_enabled = value,
+                                5 => data.settings.yandex_enabled = value,
+                                _ => {}
+                            }
+                            if !value && data.settings.search_engine == engine {
+                                data.settings.search_engine = [
+                                    data.settings.google_enabled,
+                                    data.settings.duckduckgo_enabled,
+                                    data.settings.bing_enabled,
+                                    data.settings.wikipedia_enabled,
+                                    data.settings.yahoo_enabled,
+                                    data.settings.yandex_enabled,
+                                ].iter().position(|&item| item).unwrap_or(0);
+                            }
+                        }
                         data.save_settings();
                     }
                     IpcCmd::BrowseDownloadFolder => {
@@ -1201,7 +1278,7 @@ fn main() {
                 }
                 apply_accessibility_settings(&tabs, &data.settings);
                 layout(&window, &ui_webview, &tabs, active_id, data.settings.sidebar_open);
-                sync_ui(&ui_webview, &tabs, &tab_order, active_id, &data);
+                sync_ui(&ui_webview, &tabs, &tab_order, active_id, &data, incognito);
             }
             _ => {}
         }
