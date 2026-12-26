@@ -86,10 +86,13 @@ fn looks_like_host(s: &str) -> bool {
     if host_only.eq_ignore_ascii_case("localhost") {
         return true;
     }
+    if is_ipv4_prefix(host_only) {
+        return true;
+    }
     if let Some((_, tld)) = host_only.rsplit_once('.') {
         !tld.is_empty() && tld.chars().all(|c| c.is_ascii_alphabetic())
     } else {
-        is_ipv4_prefix(host_only)
+        false
     }
 }
 
@@ -109,6 +112,7 @@ mod tests {
         assert_eq!(resolve_input("example.com", SearchEngine::Google), "https://example.com");
         assert_eq!(resolve_input("localhost:8080/app", SearchEngine::Google), "http://localhost:8080/app");
         assert_eq!(resolve_input("192.168.1.1", SearchEngine::Google), "http://192.168.1.1");
+        assert_eq!(resolve_input("192.168.10.1", SearchEngine::Google), "http://192.168.10.1");
         assert_eq!(
             resolve_input("rust lang", SearchEngine::DuckDuckGo),
             "https://duckduckgo.com/?q=rust+lang"
