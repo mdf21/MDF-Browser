@@ -45,7 +45,7 @@
     display: flex;
     flex-direction: column;
   }
-  /* Safari Top Chrome */
+  /* Top Chrome */
   .top-chrome {
     background: var(--bar);
     border-bottom: 1px solid var(--border);
@@ -83,7 +83,7 @@
   .win-btn.close:hover { background: #e81123; color: #ffffff; }
   .win-btn svg { width: 12px; height: 12px; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: round; }
 
-  /* Centered Safari Capsule Address Bar */
+  /* Centered Capsule Address Bar */
   .addr-wrap {
     display: flex;
     align-items: center;
@@ -129,7 +129,7 @@
   .addr-reload:hover { background: var(--hover); color: var(--text); }
   .addr-reload svg { width: 13px; height: 13px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 
-  /* Safari Separate Horizontal Tab Bar */
+  /* Separate Horizontal Tab Bar */
   .tabbar {
     height: var(--tabbar-h);
     background: var(--tabbar);
@@ -188,7 +188,7 @@
 
   /* Workspace */
   .main { flex: 1; display: flex; min-height: 0; }
-  /* Safari Collapsible Sidebar */
+  /* Collapsible Sidebar */
   .sidebar {
     width: var(--sidebar-w);
     background: var(--bar);
@@ -246,7 +246,7 @@
   }
   .side-link:hover { background: var(--hover); }
 
-  /* Safari Start Page & Internal Pages */
+  /* Start Page & Internal Pages */
   .content {
     flex: 1;
     position: relative;
@@ -462,7 +462,7 @@
     star.classList.toggle('active', !!isBookmarked);
     star.querySelector('polygon').setAttribute('fill', isBookmarked ? 'currentColor' : 'none');
 
-    // Horizontal Safari-style tab bar
+    // Horizontal tab bar
     const tabbar = document.getElementById('tabbar');
     tabbar.innerHTML = '';
     // Vertical sidebar tab list
@@ -557,7 +557,7 @@
           <img src="${LOGO}" alt="MDF Browser">
           <div class="hero-text">
             <h1>MDF Browser</h1>
-            <p>${time} · Safari-style Start Page</p>
+            <p>${time} · Start Page</p>
           </div>
         </div>
         <div class="home-search">
