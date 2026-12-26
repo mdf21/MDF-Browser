@@ -742,25 +742,6 @@
       const active = state.tabs.find(t => t.id === state.active_id) || state.tabs[0];
       const zoom = Math.round((active ? active.zoom : 1) * 100);
       content.innerHTML = `<div class="page-card"><h2>Settings</h2>
-        <div class="setting-row">
-          <span>Appearance</span>
-          <button class="pill-btn" onclick="send({cmd:'set_dark', value:${!state.settings.dark_mode}})">${state.settings.dark_mode ? 'Dark Mode' : 'Light Mode'}</button>
-        </div>
-        <div class="setting-row">
-          <span>Default Search Engine</span>
-          <select onchange="send({cmd:'set_engine', value:Number(this.value)})">
-            <option value="0" ${state.settings.search_engine===0?'selected':''}>Google</option>
-            <option value="1" ${state.settings.search_engine===1?'selected':''}>DuckDuckGo</option>
-            <option value="2" ${state.settings.search_engine===2?'selected':''}>Bing</option>
-          </select>
-        </div>
-        <div class="setting-row">
-          <span>About</span>
-          <span style="display:flex;align-items:center;gap:8px;color:var(--dim)">
-            <img src="${LOGO}" alt="" style="width:20px;height:20px;border-radius:50%">
-            MDF Browser v0.2.0 · MDF Media
-          </span>
-        </div>
         <h3 style="margin:22px 0 10px;font-size:14px">Browser Actions</h3>
         <div class="settings-cards">
           <button class="settings-card" onclick="send({cmd:'new_tab'})">
@@ -775,6 +756,18 @@
             <svg viewBox="0 0 24 24"><circle cx="7" cy="12" r="3"/><circle cx="17" cy="12" r="3"/><path d="M10 12h4"/><path d="M4 9l3-3 3 3"/><path d="M14 9l3-3 3 3"/></svg>
             <span>Incognito</span>
           </button>
+        </div>
+        <div class="setting-row">
+          <span>Appearance</span>
+          <button class="pill-btn" onclick="send({cmd:'set_dark', value:${!state.settings.dark_mode}})">${state.settings.dark_mode ? 'Dark Mode' : 'Light Mode'}</button>
+        </div>
+        <div class="setting-row">
+          <span>Default Search Engine</span>
+          <select onchange="send({cmd:'set_engine', value:Number(this.value)})">
+            <option value="0" ${state.settings.search_engine===0?'selected':''}>Google</option>
+            <option value="1" ${state.settings.search_engine===1?'selected':''}>DuckDuckGo</option>
+            <option value="2" ${state.settings.search_engine===2?'selected':''}>Bing</option>
+          </select>
         </div>
         <div class="settings-section">
           <button class="settings-row" onclick="send({cmd:'navigate',url:'mdf://history'})">
@@ -817,6 +810,13 @@
             <svg viewBox="0 0 24 24"><path d="M10 4H4v16h6"/><polyline points="14 8 18 12 14 16"/><line x1="8" y1="12" x2="18" y2="12"/></svg>
             <span class="settings-label">Exit</span>
           </button>
+        </div>
+        <div class="setting-row">
+          <span>About</span>
+          <span style="display:flex;align-items:center;gap:8px;color:var(--dim)">
+            <img src="${LOGO}" alt="" style="width:20px;height:20px;border-radius:50%">
+            MDF Browser v0.2.0 · MDF Media
+          </span>
         </div>
       </div>`;
     } else if (url === 'mdf://help') {
