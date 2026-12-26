@@ -739,8 +739,7 @@
           <button class="pill-btn" onclick="send({cmd:'clear_history'})">Clear History</button>
         </div>${rows}</div>`;
     } else if (url === 'mdf://settings') {
-      const active = state.tabs.find(t => t.id === state.active_id) || state.tabs[0];
-      const zoom = Math.round((active ? active.zoom : 1) * 100);
+      const zoom = Math.round(state.settings.default_zoom * 100);
       content.innerHTML = `<div class="page-card"><h2>Settings</h2>
         <h3 style="margin:22px 0 10px;font-size:14px">Browser Actions</h3>
         <div class="settings-cards">

@@ -232,7 +232,7 @@ fn apply_shortcut(
                 webview: None,
                 loading: false,
                 favicon: String::new(),
-                zoom: 1.0,
+                zoom: data.settings.default_zoom,
             });
             tab_order.push(id);
             *active_id = id;
@@ -282,6 +282,8 @@ fn apply_shortcut(
         ShortcutAction::ZoomIn => {
             if let Some(tab) = tabs.get_mut(active_id) {
                 tab.zoom = (tab.zoom + 0.1).min(3.0);
+                data.settings.default_zoom = tab.zoom;
+                data.save_settings();
                 if let Some(wv) = tab.webview.as_ref() {
                     let _ = wv.zoom(tab.zoom);
                 }
@@ -290,6 +292,8 @@ fn apply_shortcut(
         ShortcutAction::ZoomOut => {
             if let Some(tab) = tabs.get_mut(active_id) {
                 tab.zoom = (tab.zoom - 0.1).max(0.25);
+                data.settings.default_zoom = tab.zoom;
+                data.save_settings();
                 if let Some(wv) = tab.webview.as_ref() {
                     let _ = wv.zoom(tab.zoom);
                 }
@@ -298,6 +302,8 @@ fn apply_shortcut(
         ShortcutAction::ZoomReset => {
             if let Some(tab) = tabs.get_mut(active_id) {
                 tab.zoom = 1.0;
+                data.settings.default_zoom = tab.zoom;
+                data.save_settings();
                 if let Some(wv) = tab.webview.as_ref() {
                     let _ = wv.zoom(tab.zoom);
                 }
@@ -353,6 +359,7 @@ fn build_tab_webview(
     id: u64,
     target: &str,
     incognito: bool,
+    zoom: f64,
 ) -> wry::Result<WebView> {
     let nav_proxy = proxy.clone();
     let title_proxy = proxy.clone();
@@ -362,7 +369,7 @@ fn build_tab_webview(
     let download_started_proxy = proxy.clone();
     let download_completed_proxy = proxy.clone();
 
-    WebViewBuilder::new()
+    let webview = WebViewBuilder::new()
         .with_url(target)
         .with_incognito(incognito)
         .with_hotkeys_zoom(false)
@@ -415,7 +422,9 @@ fn build_tab_webview(
                 success,
             });
         })
-        .build_as_child(window)
+        .build_as_child(window)?;
+    let _ = webview.zoom(zoom);
+    Ok(webview)
 }
 
 fn main() {
@@ -455,7 +464,7 @@ fn main() {
             webview: None,
             loading: false,
             favicon: String::new(),
-            zoom: 1.0,
+            zoom: data.settings.default_zoom,
         },
     );
     tab_order.push(first_id);
@@ -559,7 +568,15 @@ fn main() {
                 let id = next_id;
                 next_id += 1;
                 let target = resolve_input(&url, SearchEngine::from_index(data.settings.search_engine));
-                let webview = build_tab_webview(&window, proxy.clone(), id, &target, incognito).ok();
+                let zoom = tabs.get(&active_id).map(|tab| tab.zoom).unwrap_or(data.settings.default_zoom);
+                let webview = build_tab_webview(
+                    &window,
+                    proxy.clone(),
+                    id,
+                    &target,
+                    incognito,
+                    zoom,
+                ).ok();
                 tabs.insert(id, Tab {
                     id,
                     title: "New Tab".into(),
@@ -567,7 +584,7 @@ fn main() {
                     webview,
                     loading: true,
                     favicon: String::new(),
-                    zoom: 1.0,
+                    zoom,
                 });
                 tab_order.push(id);
                 active_id = id;
@@ -612,7 +629,7 @@ fn main() {
                                 webview: None,
                                 loading: false,
                                 favicon: String::new(),
-                                zoom: 1.0,
+                                zoom: data.settings.default_zoom,
                             },
                         );
                         tab_order.push(id);
@@ -649,6 +666,7 @@ fn main() {
                                     tab.id,
                                     &target,
                                     incognito,
+                                    tab.zoom,
                                 ) {
                                     tab.webview = Some(wv);
                                 }

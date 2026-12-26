@@ -31,6 +31,7 @@ pub struct Settings {
     pub dark_mode: bool,
     pub search_engine: usize,
     pub sidebar_open: bool,
+    pub default_zoom: f64,
 }
 
 impl Default for Settings {
@@ -39,6 +40,7 @@ impl Default for Settings {
             dark_mode: true,
             search_engine: 0,
             sidebar_open: false,
+            default_zoom: 1.0,
         }
     }
 }
@@ -200,5 +202,19 @@ fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Option<T> {
 fn write_json<T: Serialize>(path: &Path, val: &T) {
     if let Ok(json) = serde_json::to_string_pretty(val) {
         let _ = std::fs::write(path, json);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_uses_default_zoom_for_old_json() {
+        let settings: Settings = serde_json::from_str(
+            r#"{"dark_mode":true,"search_engine":0,"sidebar_open":false}"#,
+        )
+        .unwrap();
+        assert_eq!(settings.default_zoom, 1.0);
     }
 }
