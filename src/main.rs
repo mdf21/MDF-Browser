@@ -13,7 +13,7 @@ use tao::{
     event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy},
     window::WindowBuilder,
 };
-use url::{resolve_input, SearchEngine};
+use url::{resolve_custom_input, SearchEngine};
 use wry::{
     dpi::{LogicalPosition, LogicalSize as WrySize},
     PageLoadEvent, Rect, WebView, WebViewBuilder,
@@ -243,6 +243,9 @@ enum IpcCmd {
     SetSuggestBookmarks { value: bool },
     SetSuggestOpenTabs { value: bool },
     SetSearchEngineEnabled { engine: usize, value: bool },
+    AddSearchEngine { name: String, shortcut: String, url_template: String },
+    UpdateSearchEngine { id: usize, name: String, shortcut: String, url_template: String },
+    SetCustomSearchEngineEnabled { id: usize, value: bool },
     Shortcut {
         key: String,
         code: String,
@@ -886,7 +889,12 @@ fn main() {
             Event::UserEvent(UserEvent::OpenInTab { url }) => {
                 let id = next_id;
                 next_id += 1;
-                let target = resolve_input(&url, SearchEngine::from_index(data.settings.search_engine));
+                let target = resolve_custom_input(
+                    &url,
+                    SearchEngine::from_index(data.settings.search_engine),
+                    &data.settings.custom_search_engines,
+                    data.settings.search_engine,
+                );
                 let zoom = tabs.get(&active_id).map(|tab| tab.zoom).unwrap_or(data.settings.default_zoom);
                 let webview = build_tab_webview(
                     &window,
@@ -964,7 +972,12 @@ fn main() {
                         close_tab(&mut tabs, &mut tab_order, &mut active_id, id);
                     }
                     IpcCmd::Navigate { url } => {
-                        let target = resolve_input(&url, SearchEngine::from_index(data.settings.search_engine));
+                        let target = resolve_custom_input(
+                            &url,
+                            SearchEngine::from_index(data.settings.search_engine),
+                            &data.settings.custom_search_engines,
+                            data.settings.search_engine,
+                        );
                         if let Some(tab) = tabs.get_mut(&active_id) {
                             tab.url = target.clone();
                             if target.starts_with("mdf://") {
@@ -1091,6 +1104,42 @@ fn main() {
                             }
                         }
                         data.save_settings();
+                    }
+                    IpcCmd::AddSearchEngine { name, shortcut, url_template } => {
+                        let id = data.settings.custom_search_engines
+                            .iter()
+                            .map(|engine| engine.id)
+                            .max()
+                            .unwrap_or(100)
+                            .saturating_add(1);
+                        data.settings.custom_search_engines.push(state::CustomSearchEngine {
+                            id,
+                            name,
+                            shortcut,
+                            url_template,
+                            enabled: true,
+                        });
+                        data.save_settings();
+                    }
+                    IpcCmd::UpdateSearchEngine { id, name, shortcut, url_template } => {
+                        if let Some(engine) = data.settings.custom_search_engines
+                            .iter_mut()
+                            .find(|engine| engine.id == id)
+                        {
+                            engine.name = name;
+                            engine.shortcut = shortcut;
+                            engine.url_template = url_template;
+                            data.save_settings();
+                        }
+                    }
+                    IpcCmd::SetCustomSearchEngineEnabled { id, value } => {
+                        if let Some(engine) = data.settings.custom_search_engines
+                            .iter_mut()
+                            .find(|engine| engine.id == id)
+                        {
+                            engine.enabled = value;
+                            data.save_settings();
+                        }
                     }
                     IpcCmd::BrowseDownloadFolder => {
                         if let Some(folder) = browse_download_folder() {

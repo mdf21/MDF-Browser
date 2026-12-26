@@ -793,6 +793,7 @@
       wikipedia_enabled: true,
       yahoo_enabled: true,
       yandex_enabled: true,
+      custom_search_engines: [],
       zoom_text_only: false,
       default_font_size: 16,
       minimum_font_size: 16,
@@ -834,7 +835,7 @@
     if (includeAddressBar && !s.address_bar_suggestions) return [];
     if (!includeAddressBar && !s.search_bar_suggestions) return [];
     if (!includeAddressBar && !s.search_suggestions_new_tab) return [];
-    const normalized = query.trim().toLower();
+    const normalized = query.trim().toLowerCase();
     if (!normalized) return [];
     const items = [];
     const add = (label, value) => {
@@ -853,8 +854,13 @@
       state.tabs.filter(item => (item.title || item.url).toLowerCase().includes(normalized))
         .slice(0, 3).forEach(item => add(item.title || item.url, item.url));
     }
-    searchEngineOptions().filter(engine => s[engine.enabled]).slice(0, 3).forEach(engine => {
-      add(`Search ${engine.label} for "${query}"`, engineSearchUrl(engine.id, query));
+    searchEngineOptions().filter(engine =>
+      engine.custom ? engine.isEnabled : s[engine.enabled]
+    ).slice(0, 3).forEach(engine => {
+      const url = engine.custom
+        ? customEngineUrl(engine.urlTemplate, query)
+        : engineSearchUrl(engine.id, query);
+      add(`Search ${engine.label} for "${query}"`, url);
     });
     return items.slice(0, 8);
   }
@@ -955,7 +961,7 @@
   }
 
   function searchEngineOptions() {
-    return [
+    const builtIns = [
       { id: 0, label: 'Google', enabled: 'google_enabled' },
       { id: 1, label: 'DuckDuckGo', enabled: 'duckduckgo_enabled' },
       { id: 2, label: 'Bing', enabled: 'bing_enabled' },
@@ -963,6 +969,67 @@
       { id: 4, label: 'Yahoo', enabled: 'yahoo_enabled' },
       { id: 5, label: 'Yandex', enabled: 'yandex_enabled' }
     ];
+    const custom = (state.settings.custom_search_engines || []).map(engine => ({
+      id: engine.id,
+      label: engine.name,
+      shortcut: engine.shortcut,
+      enabled: 'custom',
+      custom: true,
+      isEnabled: engine.enabled,
+      urlTemplate: engine.url_template
+    }));
+    return builtIns.concat(custom);
+  }
+
+  function customEngineUrl(template, query) {
+    const encoded = encodeURIComponent(query);
+    return template.includes('%s')
+      ? template.replaceAll('%s', encoded)
+      : template.replaceAll('{searchTerms}', encoded);
+  }
+
+  function openAddSearchEngine(engine = null) {
+    const name = engine ? engine.name : '';
+    const shortcut = engine ? engine.shortcut : '';
+    const template = engine ? engine.url_template : '';
+    const existing = document.getElementById('custom-engine-editor');
+    if (existing) existing.remove();
+    const editor = document.createElement('div');
+    editor.id = 'custom-engine-editor';
+    editor.className = 'settings-panel';
+    editor.innerHTML = `
+      <h2>${engine ? 'Edit search engine' : 'Add search engine'}</h2>
+      <div class="setting-row"><span>Name</span><input id="custom-engine-name" value="${esc(name)}" placeholder="Example Search"></div>
+      <div class="setting-row"><span>Shortcut</span><input id="custom-engine-shortcut" value="${esc(shortcut)}" placeholder="@example"></div>
+      <div class="setting-row"><span>URL template</span><input id="custom-engine-url" value="${esc(template)}" placeholder="https://example.com/search?q=%s"></div>
+      <p>Use <strong>%s</strong> or <strong>{searchTerms}</strong> where the search text should appear.</p>
+      <div style="display:flex;gap:8px;justify-content:flex-end">
+        <button class="pill-btn" onclick="this.closest('.settings-panel').remove()">Cancel</button>
+        <button class="pill-btn" onclick="saveCustomSearchEngine(${engine ? engine.id : 'null'})">Save</button>
+      </div>`;
+    const panel = document.querySelector('.settings-main-inner');
+    if (panel) panel.appendChild(editor);
+    document.getElementById('custom-engine-name')?.focus();
+  }
+
+  function openAddSearchEngineById(id) {
+    const engine = (state.settings.custom_search_engines || [])
+      .find(item => item.id === id);
+    openAddSearchEngine(engine || null);
+  }
+
+  function saveCustomSearchEngine(id) {
+    const name = document.getElementById('custom-engine-name').value.trim();
+    const shortcut = document.getElementById('custom-engine-shortcut').value.trim();
+    const urlTemplate = document.getElementById('custom-engine-url').value.trim();
+    if (!name || !urlTemplate || (!urlTemplate.includes('%s') && !urlTemplate.includes('{searchTerms}'))) {
+      alert('Enter a name and URL template containing %s or {searchTerms}.');
+      return;
+    }
+    send(id === null
+      ? { cmd: 'add_search_engine', name, shortcut, url_template: urlTemplate }
+      : { cmd: 'update_search_engine', id, name, shortcut, url_template: urlTemplate });
+    document.getElementById('custom-engine-editor')?.remove();
   }
 
   function settingsPanel(category) {
@@ -1091,7 +1158,9 @@
         </div>`;
     }
     if (category === 'search') {
-      const enabledEngines = searchEngineOptions().filter(engine => s[engine.enabled]);
+      const enabledEngines = searchEngineOptions().filter(engine =>
+        engine.custom ? engine.isEnabled : s[engine.enabled]
+      );
       return `<h1 class="settings-title">Search</h1>
         <div class="settings-panel">
           <h2>Search engines</h2>
@@ -1114,14 +1183,16 @@
           <div class="settings-table" style="margin-top:12px">
             ${searchEngineOptions().map(engine =>
               `<div class="settings-table-row">
-                <span>${engine.label}</span>
+                <span>${engine.label}${engine.shortcut ? ` · ${esc(engine.shortcut)}` : ''}</span>
                 <label class="settings-check" style="justify-content:flex-end">
-                  <input type="checkbox" ${s[engine.enabled]?'checked':''} onchange="send({cmd:'set_search_engine_enabled',engine:${engine.id},value:this.checked})">
+                  ${engine.custom ? `<button class="pill-btn" onclick="openAddSearchEngineById(${engine.id})">Edit</button>` : ''}
+                  <input type="checkbox" ${engine.custom ? (engine.isEnabled?'checked':'') : (s[engine.enabled]?'checked':'')} onchange="send({cmd:'${engine.custom?'set_custom_search_engine_enabled':'set_search_engine_enabled'}',${engine.custom?'id':'engine'}:${engine.id},value:this.checked})">
                   Enabled
                 </label>
               </div>`
             ).join('')}
           </div>
+          <button class="pill-btn" style="margin-top:12px" onclick="openAddSearchEngine()">+ Add search engine</button>
         </div>
         <div class="settings-panel">
           <h2>Search bar suggestions</h2>

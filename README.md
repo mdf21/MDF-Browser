@@ -14,6 +14,7 @@
 - **Firefox-style Settings** — Category sidebar, settings search, download folder, save prompt, private-download cleanup, and file actions.
 - **Accessibility Settings** — Text zoom, font sizing, system colors, contrast, keyboard focus, smooth scrolling, and link underlining.
 - **Search Settings** — Multiple search engines, search suggestions, address-bar suggestions, search-bar suggestions, history/bookmark/tab suggestions, and private-window controls.
+- **Custom Search Engines** — Add and edit custom engines with shortcut aliases and `%s` / `{searchTerms}` URL templates.
 - **Find in Page** — Search the active web page with next/previous match controls.
 - **Download Manager** — Downloads are saved to `%USERPROFILE%\Downloads` and tracked in `mdf://downloads`.
 - **Popups and New Tabs** — Links opened with `target="_blank"` stay inside MDF Browser.

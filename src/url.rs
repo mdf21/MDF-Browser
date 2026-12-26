@@ -67,6 +67,7 @@ pub fn resolve_input(raw: &str, engine: SearchEngine) -> String {
     if trimmed.is_empty() {
         return "mdf://home".to_string();
     }
+
     if trimmed.starts_with("mdf://") {
         return trimmed.to_string();
     }
@@ -87,6 +88,42 @@ pub fn resolve_input(raw: &str, engine: SearchEngine) -> String {
         return format!("{scheme}://{trimmed}");
     }
     engine.search_url(trimmed)
+}
+
+pub fn resolve_custom_input(
+    raw: &str,
+    engine: SearchEngine,
+    custom_engines: &[crate::state::CustomSearchEngine],
+    default_custom_id: usize,
+) -> String {
+    let trimmed = raw.trim();
+    for custom in custom_engines {
+        if custom.enabled
+            && !custom.shortcut.is_empty()
+            && trimmed
+                .to_ascii_lowercase()
+                .starts_with(&custom.shortcut.to_ascii_lowercase())
+        {
+            let query = trimmed[custom.shortcut.len()..].trim();
+            return custom
+                .url_template
+                .replace("%s", &percent_encode_query(query))
+                .replace("{searchTerms}", &percent_encode_query(query));
+        }
+    }
+    if let Some(custom) = custom_engines
+        .iter()
+        .find(|custom| custom.enabled && custom.id == default_custom_id)
+    {
+        let query = trimmed;
+        if !query.is_empty() {
+            return custom
+                .url_template
+                .replace("%s", &percent_encode_query(query))
+                .replace("{searchTerms}", &percent_encode_query(query));
+        }
+    }
+    resolve_input(raw, engine)
 }
 
 fn looks_like_host(s: &str) -> bool {
@@ -125,6 +162,22 @@ mod tests {
         assert_eq!(
             resolve_input("rust lang", SearchEngine::Wikipedia),
             "https://en.wikipedia.org/w/index.php?search=rust+lang"
+        );
+        let custom = crate::state::CustomSearchEngine {
+            id: 101,
+            name: "Example".into(),
+            shortcut: "@example".into(),
+            url_template: "https://example.com/?q=%s".into(),
+            enabled: true,
+        };
+        assert_eq!(
+            resolve_custom_input(
+                "@example rust lang",
+                SearchEngine::Google,
+                &[custom],
+                0,
+            ),
+            "https://example.com/?q=rust+lang"
         );
         assert_eq!(
             resolve_input("rust lang", SearchEngine::DuckDuckGo),

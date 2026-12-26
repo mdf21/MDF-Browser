@@ -10,6 +10,15 @@ pub struct Bookmark {
 }
 
 #[derive(Clone, Serialize, Deserialize)]
+pub struct CustomSearchEngine {
+    pub id: usize,
+    pub name: String,
+    pub shortcut: String,
+    pub url_template: String,
+    pub enabled: bool,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
 pub struct HistoryEntry {
     pub title: String,
     pub url: String,
@@ -64,6 +73,7 @@ pub struct Settings {
     pub wikipedia_enabled: bool,
     pub yahoo_enabled: bool,
     pub yandex_enabled: bool,
+    pub custom_search_engines: Vec<CustomSearchEngine>,
 }
 
 impl Default for Settings {
@@ -105,6 +115,7 @@ impl Default for Settings {
             wikipedia_enabled: true,
             yahoo_enabled: true,
             yandex_enabled: true,
+            custom_search_engines: Vec::new(),
         }
 
     }
