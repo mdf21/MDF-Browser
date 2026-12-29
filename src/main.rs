@@ -935,10 +935,10 @@ fn main() {
         };
         let content_rect = if let Some((rw, rh)) = responsive {
             let top = TOP_CHROME_H + 38.0;
-            let avail_w = (size.width - sx - 32.0).max(160.0);
-            let avail_h = (size.height - top - insp_h - 32.0).max(160.0);
-            let vw = rw.clamp(240.0, avail_w);
-            let vh = rh.clamp(240.0, avail_h);
+            let avail_w = (size.width - sx - 32.0).max(120.0);
+            let avail_h = (size.height - top - insp_h - 32.0).max(120.0);
+            let vw = rw.min(avail_w).max(120.0);
+            let vh = rh.min(avail_h).max(120.0);
             let x = sx + ((size.width - sx - vw) / 2.0).max(0.0);
             let y = top + ((size.height - top - insp_h - vh) / 2.0).max(0.0);
             Rect {
