@@ -99,6 +99,40 @@
     z-index: 10;
   }
   .findbar[hidden] { display: none; }
+  .context-menu {
+    position: fixed;
+    min-width: 220px;
+    padding: 6px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--panel);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.42);
+    z-index: 100;
+  }
+  .context-menu[hidden] { display: none; }
+  .context-menu button {
+    width: 100%;
+    min-height: 34px;
+    border: none;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--text);
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 10px;
+    text-align: left;
+    font-size: 12.5px;
+  }
+  .context-menu button:hover { background: var(--hover); }
+  .context-menu .separator {
+    height: 1px;
+    margin: 5px 6px;
+    background: var(--border);
+  }
+  .context-menu .context-label { flex: 1; }
+  .context-menu .context-submenu { color: var(--dim); }
   .findbar input {
     width: 220px;
     height: 26px;
@@ -741,6 +775,19 @@
     <div id="tabbar" class="tabbar"></div>
   </header>
 
+  <div id="context-menu" class="context-menu" hidden>
+    <button onclick="contextAction('save-page')"><span class="context-label">Save Page As...</span></button>
+    <button onclick="contextAction('select-all')"><span class="context-label">Select All</span></button>
+    <button onclick="contextAction('screenshot')"><span class="context-label">Take Screenshot</span></button>
+    <button onclick="contextAction('mini-window')"><span class="context-label">Move Section to Mini Window</span></button>
+    <div class="separator"></div>
+    <button onclick="contextAction('ask-ai')"><span class="context-label">Ask Gemini</span><span class="context-submenu">›</span></button>
+    <div class="separator"></div>
+    <button onclick="contextAction('page-source')"><span class="context-label">View Page Source</span></button>
+    <button onclick="contextAction('accessibility')"><span class="context-label">Inspect Accessibility Properties</span></button>
+    <button onclick="contextAction('inspect')"><span class="context-label">Inspect (Q)</span></button>
+  </div>
+
   <div class="main">
     <aside id="sidebar" class="sidebar hidden">
       <div class="brand-row">
@@ -828,6 +875,67 @@
   function send(payload) {
     if (window.ipc) window.ipc.postMessage(JSON.stringify(payload));
   }
+
+  let contextMenuTarget = null;
+  let contextMenuSelection = '';
+
+  function hideContextMenu() {
+    const menu = document.getElementById('context-menu');
+    if (menu) menu.hidden = true;
+  }
+
+  function showContextMenu(event) {
+    event.preventDefault();
+    contextMenuTarget = event.target;
+    contextMenuSelection = window.getSelection()?.toString() || '';
+    const menu = document.getElementById('context-menu');
+    if (!menu) return;
+    menu.hidden = false;
+    const maxX = window.innerWidth - menu.offsetWidth - 8;
+    const maxY = window.innerHeight - menu.offsetHeight - 8;
+    menu.style.left = `${Math.max(8, Math.min(event.clientX, maxX))}px`;
+    menu.style.top = `${Math.max(8, Math.min(event.clientY, maxY))}px`;
+  }
+
+  function contextAction(action) {
+    hideContextMenu();
+    switch (action) {
+      case 'save-page':
+        send({ cmd: 'save_page' });
+        break;
+      case 'select-all':
+        send({ cmd: 'select_all' });
+        break;
+      case 'screenshot':
+        send({ cmd: 'take_screenshot' });
+        break;
+      case 'mini-window':
+        send({ cmd: 'new_window' });
+        break;
+      case 'ask-ai':
+        send({ cmd: 'ask_ai', text: contextMenuSelection });
+        break;
+      case 'page-source':
+        send({ cmd: 'view_page_source' });
+        break;
+      case 'accessibility':
+        send({ cmd: 'navigate', url: 'mdf://settings' });
+        settingsCategory = 'accessibility';
+        setTimeout(renderSettings, 0);
+        break;
+      case 'inspect':
+        send({ cmd: 'inspect_element' });
+        break;
+    }
+  }
+
+  document.addEventListener('contextmenu', showContextMenu);
+  document.addEventListener('click', event => {
+    if (!event.target.closest('#context-menu')) hideContextMenu();
+  });
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape') hideContextMenu();
+  });
 
   function openTile(url) {
     if (!url) return;

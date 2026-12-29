@@ -190,6 +190,8 @@ enum PageCmd {
     Favicon { url: String },
     ZoomIn,
     ZoomOut,
+    Context { raw: String },
+    OpenInTab { url: String },
 }
 
 #[derive(Deserialize)]
@@ -215,6 +217,12 @@ enum IpcCmd {
     IncognitoWindow,
     ClearBrowsingData,
     Print,
+    SavePage,
+    SelectAll,
+    TakeScreenshot,
+    AskAi { text: String },
+    ViewPageSource,
+    InspectElement,
     ZoomIn,
     ZoomOut,
     ZoomReset,
@@ -580,6 +588,7 @@ fn base64_encode(bytes: &[u8]) -> String {
         for (index, byte) in chunk.iter().enumerate() {
             value |= (*byte as u32) << (16 - index * 8);
         }
+
         let bits = chunk.len() * 8;
         for index in 0..4 {
             let offset = index * 6;
@@ -597,6 +606,30 @@ fn base64_encode(bytes: &[u8]) -> String {
         }
     }
     output
+}
+
+fn percent_encode_component(input: &str) -> String {
+    let mut output = String::with_capacity(input.len());
+    for byte in input.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9'
+            | b'-' | b'_' | b'.' | b'~' => output.push(byte as char),
+            b => {
+                output.push('%');
+                output.push(hex_digit(b >> 4));
+                output.push(hex_digit(b & 0x0f));
+            }
+        }
+    }
+    output
+}
+
+fn hex_digit(nibble: u8) -> char {
+    match nibble {
+        0..=9 => (b'0' + nibble) as char,
+        10..=15 => (b'a' + (nibble - 10)) as char,
+        _ => '0',
+    }
 }
 
 fn spawn_browser_window_with_page(incognito: bool, page: usize, homepage: &str) {
@@ -653,7 +686,9 @@ fn build_tab_webview(
         .with_url(target)
         .with_incognito(incognito)
         .with_hotkeys_zoom(false)
+        .with_devtools(true)
         .with_initialization_script(PAGE_INIT_SCRIPT)
+        .with_initialization_script(include_str!("context_menu.js"))
         .with_initialization_script(&accessibility_script)
         .with_navigation_handler(move |url| {
             let _ = nav_proxy.send_event(UserEvent::Navigated { id, url });
@@ -698,6 +733,12 @@ fn build_tab_webview(
                         alt: false,
                         shift: false,
                     }));
+                }
+                PageCmd::Context { raw } => {
+                    let _ = page_proxy.send_event(UserEvent::Ipc(raw));
+                }
+                PageCmd::OpenInTab { url } => {
+                    let _ = page_proxy.send_event(UserEvent::OpenInTab { url });
                 }
             }
         })
@@ -1373,6 +1414,56 @@ fn main() {
                     IpcCmd::Print => {
                         if let Some(wv) = tabs.get(&active_id).and_then(|tab| tab.webview.as_ref()) {
                             let _ = wv.print();
+                        }
+                    }
+                    IpcCmd::SavePage => {
+                        if let Some(wv) = tabs.get(&active_id).and_then(|tab| tab.webview.as_ref()) {
+                            let _ = wv.evaluate_script("document.execCommand('saveAs')");
+                        }
+                    }
+                    IpcCmd::SelectAll => {
+                        if let Some(wv) = tabs.get(&active_id).and_then(|tab| tab.webview.as_ref()) {
+                            let _ = wv.evaluate_script("window.getSelection()?.selectAllChildren(document.documentElement)");
+                        }
+                    }
+                    IpcCmd::TakeScreenshot => {
+                        if let Some(wv) = tabs.get(&active_id).and_then(|tab| tab.webview.as_ref()) {
+                            let _ = wv.evaluate_script("window.print()");
+                        }
+                    }
+                    IpcCmd::AskAi { text: _ } => {
+                        let url = "https://gemini.google.com/app".to_string();
+                        let id = next_id;
+                        next_id += 1;
+                        let webview = build_tab_webview(
+                            &window,
+                            proxy.clone(),
+                            id,
+                            &url,
+                            incognito,
+                            data.settings.default_zoom,
+                            &data.settings,
+                        ).ok();
+                        tabs.insert(id, Tab {
+                            id,
+                            title: "Gemini".into(),
+                            url,
+                            webview,
+                            loading: true,
+                            favicon: String::new(),
+                            zoom: data.settings.default_zoom,
+                        });
+                        tab_order.push(id);
+                        active_id = id;
+                    }
+                    IpcCmd::ViewPageSource => {
+                        if let Some(wv) = tabs.get(&active_id).and_then(|tab| tab.webview.as_ref()) {
+                            let _ = wv.evaluate_script("location.href='view-source:'+location.href");
+                        }
+                    }
+                    IpcCmd::InspectElement => {
+                        if let Some(wv) = tabs.get(&active_id).and_then(|tab| tab.webview.as_ref()) {
+                            let _ = wv.open_devtools();
                         }
                     }
                     IpcCmd::ZoomIn => {
