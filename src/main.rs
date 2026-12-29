@@ -37,6 +37,7 @@ enum UserEvent {
     DownloadStartedPrivate { path: std::path::PathBuf },
     DownloadCompletedPrivate { path: Option<std::path::PathBuf> },
     Shortcut(Shortcut),
+    InspectorData { payload: String },
 }
 
 fn cleanup_private_downloads(paths: &[std::path::PathBuf]) {
@@ -192,6 +193,7 @@ enum PageCmd {
     ZoomOut,
     Context { raw: String },
     OpenInTab { url: String },
+    InspectorData { payload: String },
 }
 
 #[derive(Deserialize)]
@@ -277,6 +279,12 @@ enum IpcCmd {
     FindInPage { query: String, direction: i8 },
     ToggleResponsive,
     SetResponsiveSize { width: f64, height: f64 },
+    ToggleDockedInspector,
+    InspectRefresh,
+    InspectSelectNode { path: Vec<usize> },
+    InspectSetStyle { path: Vec<usize>, prop: String, value: String },
+    InspectEvalConsole { code: String },
+    OpenNativeDevtools,
 }
 
 struct Tab {
@@ -691,6 +699,7 @@ fn build_tab_webview(
         .with_devtools(true)
         .with_initialization_script(PAGE_INIT_SCRIPT)
         .with_initialization_script(include_str!("context_menu.js"))
+        .with_initialization_script(include_str!("inspector_page.js"))
         .with_initialization_script(&accessibility_script)
         .with_navigation_handler(move |url| {
             let _ = nav_proxy.send_event(UserEvent::Navigated { id, url });
@@ -741,6 +750,9 @@ fn build_tab_webview(
                 }
                 PageCmd::OpenInTab { url } => {
                     let _ = page_proxy.send_event(UserEvent::OpenInTab { url });
+                }
+                PageCmd::InspectorData { payload } => {
+                    let _ = page_proxy.send_event(UserEvent::InspectorData { payload });
                 }
             }
         })
@@ -864,6 +876,8 @@ fn main() {
     tab_order.push(first_id);
     let mut active_id = first_id;
     let mut responsive: Option<(f64, f64)> = None;
+    let mut inspector_open = false;
+    let inspector_height: f64 = 280.0;
 
     let sync_ui = |ui: &WebView,
                    tabs: &HashMap<u64, Tab>,
@@ -902,21 +916,28 @@ fn main() {
                   tabs: &HashMap<u64, Tab>,
                   active_id: u64,
                   sidebar_open: bool,
-                  responsive: Option<(f64, f64)>| {
+                  responsive: Option<(f64, f64)>,
+                  inspector_open: bool,
+                  inspector_height: f64| {
         let size = window.inner_size().to_logical::<f64>(window.scale_factor());
         let _ = ui.set_bounds(Rect {
             position: LogicalPosition::new(0.0, 0.0).into(),
             size: WrySize::new(size.width.max(1.0), size.height.max(1.0)).into(),
         });
         let sx = if sidebar_open { SIDEBAR_W } else { 0.0 };
+        let insp_h = if inspector_open {
+            inspector_height.clamp(160.0, ((size.height - TOP_CHROME_H) * 0.65).max(160.0))
+        } else {
+            0.0
+        };
         let content_rect = if let Some((rw, rh)) = responsive {
             let top = TOP_CHROME_H + 38.0;
             let avail_w = (size.width - sx - 32.0).max(160.0);
-            let avail_h = (size.height - top - 32.0).max(160.0);
+            let avail_h = (size.height - top - insp_h - 32.0).max(160.0);
             let vw = rw.clamp(240.0, avail_w);
             let vh = rh.clamp(240.0, avail_h);
             let x = sx + ((size.width - sx - vw) / 2.0).max(0.0);
-            let y = top + ((size.height - top - vh) / 2.0).max(0.0);
+            let y = top + ((size.height - top - insp_h - vh) / 2.0).max(0.0);
             Rect {
                 position: LogicalPosition::new(x, y).into(),
                 size: WrySize::new(vw, vh).into(),
@@ -924,7 +945,11 @@ fn main() {
         } else {
             Rect {
                 position: LogicalPosition::new(sx, TOP_CHROME_H).into(),
-                size: WrySize::new((size.width - sx).max(1.0), (size.height - TOP_CHROME_H).max(1.0)).into(),
+                size: WrySize::new(
+                    (size.width - sx).max(1.0),
+                    (size.height - TOP_CHROME_H - insp_h).max(1.0),
+                )
+                .into(),
             }
         };
         for (id, tab) in tabs {
@@ -938,7 +963,7 @@ fn main() {
         }
     };
 
-    layout(&window, &ui_webview, &tabs, active_id, data.settings.sidebar_open, responsive);
+    layout(&window, &ui_webview, &tabs, active_id, data.settings.sidebar_open, responsive, inspector_open, inspector_height);
     sync_ui(&ui_webview, &tabs, &tab_order, active_id, &data, incognito);
 
     event_loop.run(move |event, _, control_flow| {
@@ -952,7 +977,7 @@ fn main() {
                 *control_flow = ControlFlow::Exit;
             }
             Event::WindowEvent { event: WindowEvent::Resized(_), .. } => {
-                layout(&window, &ui_webview, &tabs, active_id, data.settings.sidebar_open, responsive);
+                layout(&window, &ui_webview, &tabs, active_id, data.settings.sidebar_open, responsive, inspector_open, inspector_height);
             }
             Event::UserEvent(UserEvent::Navigated { id, url }) => {
                 if let Some(t) = tabs.get_mut(&id) {
@@ -1019,7 +1044,7 @@ fn main() {
                 });
                 tab_order.push(id);
                 active_id = id;
-                layout(&window, &ui_webview, &tabs, active_id, data.settings.sidebar_open, responsive);
+                layout(&window, &ui_webview, &tabs, active_id, data.settings.sidebar_open, responsive, inspector_open, inspector_height);
                 sync_ui(&ui_webview, &tabs, &tab_order, active_id, &data, incognito);
             }
             Event::UserEvent(UserEvent::DownloadStarted { url, path }) => {
@@ -1042,8 +1067,13 @@ fn main() {
                         &mut data,
                     );
                 }
-                layout(&window, &ui_webview, &tabs, active_id, data.settings.sidebar_open, responsive);
+                layout(&window, &ui_webview, &tabs, active_id, data.settings.sidebar_open, responsive, inspector_open, inspector_height);
                 sync_ui(&ui_webview, &tabs, &tab_order, active_id, &data, incognito);
+            }
+            Event::UserEvent(UserEvent::InspectorData { payload }) => {
+                let _ = ui_webview.evaluate_script(&format!(
+                    "if(window.onInspectorData)window.onInspectorData({payload});"
+                ));
             }
             Event::UserEvent(UserEvent::Ipc(raw)) => {
                 let Ok(cmd) = serde_json::from_str::<IpcCmd>(&raw) else { return };
@@ -1481,10 +1511,10 @@ fn main() {
                         }
                     }
                     IpcCmd::InspectElement => {
+                        inspector_open = true;
+                        let _ = ui_webview.evaluate_script("if(window.setInspectorOpen)window.setInspectorOpen(true);");
                         if let Some(wv) = tabs.get(&active_id).and_then(|tab| tab.webview.as_ref()) {
-                            wv.open_devtools();
-                        } else {
-                            ui_webview.open_devtools();
+                            let _ = wv.evaluate_script("if(window.__mdfInspector)window.__mdfInspector.refresh();");
                         }
                     }
                     IpcCmd::ZoomIn => {
@@ -1560,9 +1590,58 @@ fn main() {
                             "if(window.setResponsive)window.setResponsive({w},{h});"
                         ));
                     }
+                    IpcCmd::ToggleDockedInspector => {
+                        inspector_open = !inspector_open;
+                        let _ = ui_webview.evaluate_script(&format!(
+                            "if(window.setInspectorOpen)window.setInspectorOpen({inspector_open});"
+                        ));
+                        if inspector_open {
+                            if let Some(wv) = tabs.get(&active_id).and_then(|tab| tab.webview.as_ref()) {
+                                let _ = wv.evaluate_script("if(window.__mdfInspector)window.__mdfInspector.refresh();");
+                            }
+                        }
+                    }
+                    IpcCmd::InspectRefresh => {
+                        if let Some(wv) = tabs.get(&active_id).and_then(|tab| tab.webview.as_ref()) {
+                            let _ = wv.evaluate_script("if(window.__mdfInspector)window.__mdfInspector.refresh();");
+                        }
+                    }
+                    IpcCmd::InspectSelectNode { path } => {
+                        if let Some(wv) = tabs.get(&active_id).and_then(|tab| tab.webview.as_ref()) {
+                            let json_path = serde_json::to_string(&path).unwrap_or_else(|_| "[]".into());
+                            let _ = wv.evaluate_script(&format!(
+                                "if(window.__mdfInspector)window.__mdfInspector.select({json_path});"
+                            ));
+                        }
+                    }
+                    IpcCmd::InspectSetStyle { path, prop, value } => {
+                        if let Some(wv) = tabs.get(&active_id).and_then(|tab| tab.webview.as_ref()) {
+                            let jp = serde_json::to_string(&path).unwrap_or_else(|_| "[]".into());
+                            let jprop = serde_json::to_string(&prop).unwrap_or_else(|_| "\"\"".into());
+                            let jval = serde_json::to_string(&value).unwrap_or_else(|_| "\"\"".into());
+                            let _ = wv.evaluate_script(&format!(
+                                "if(window.__mdfInspector)window.__mdfInspector.setStyle({jp},{jprop},{jval});"
+                            ));
+                        }
+                    }
+                    IpcCmd::InspectEvalConsole { code } => {
+                        if let Some(wv) = tabs.get(&active_id).and_then(|tab| tab.webview.as_ref()) {
+                            let jcode = serde_json::to_string(&code).unwrap_or_else(|_| "\"\"".into());
+                            let _ = wv.evaluate_script(&format!(
+                                "if(window.__mdfInspector)window.__mdfInspector.eval({jcode});"
+                            ));
+                        }
+                    }
+                    IpcCmd::OpenNativeDevtools => {
+                        if let Some(wv) = tabs.get(&active_id).and_then(|tab| tab.webview.as_ref()) {
+                            wv.open_devtools();
+                        } else {
+                            ui_webview.open_devtools();
+                        }
+                    }
                 }
                 apply_accessibility_settings(&tabs, &data.settings);
-                layout(&window, &ui_webview, &tabs, active_id, data.settings.sidebar_open, responsive);
+                layout(&window, &ui_webview, &tabs, active_id, data.settings.sidebar_open, responsive, inspector_open, inspector_height);
                 sync_ui(&ui_webview, &tabs, &tab_order, active_id, &data, incognito);
             }
             _ => {}
