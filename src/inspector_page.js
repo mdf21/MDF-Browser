@@ -142,6 +142,7 @@
       tag: (el.tagName || "").toLowerCase(),
       id: el.id || "",
       cls: typeof el.className === "string" ? el.className.trim() : "",
+      outerHtml: (el.outerHTML || "").slice(0, 12000),
       computed,
       box,
     };
@@ -353,6 +354,31 @@
         changes.unshift(`<${el.tagName.toLowerCase()}> ${prop}: ${value}`);
         if (changes.length > 50) changes.pop();
         highlight(el, false);
+      }
+      sendSnapshot();
+    },
+    editHtml(path, html) {
+      const el = nodeByPath(path);
+      if (el) {
+        const tag = el.tagName.toLowerCase();
+        if (tag === "html") {
+          document.documentElement.innerHTML = html;
+        } else if (el.parentElement) {
+          el.outerHTML = html;
+        }
+        changes.unshift(`<${tag}> HTML edited`);
+        if (changes.length > 50) changes.pop();
+      }
+      sendSnapshot();
+    },
+    deleteNode(path) {
+      const el = nodeByPath(path);
+      if (el && el.parentElement && el.tagName.toLowerCase() !== "body" && el.tagName.toLowerCase() !== "html") {
+        const tag = el.tagName.toLowerCase();
+        el.remove();
+        selectedPath = path.slice(0, -1);
+        changes.unshift(`<${tag}> deleted`);
+        if (changes.length > 50) changes.pop();
       }
       sendSnapshot();
     },

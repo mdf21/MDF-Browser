@@ -1014,8 +1014,19 @@
       </div>
       <div id="insp-col-resizer" class="insp-col-resizer" title="Drag to resize columns"></div>
       <div id="insp-styles-col" class="insp-pane-col insp-col-right">
+        <div style="display:flex;gap:4px;margin-bottom:6px;align-items:center">
+          <button id="isub-styles" class="insp-tab active" onclick="switchStylesSub('styles')">Styles</button>
+          <button id="isub-html" class="insp-tab" onclick="switchStylesSub('html')">Edit HTML</button>
+        </div>
         <input id="insp-filter-styles" class="insp-filter" type="text" placeholder="Filter Styles..." oninput="renderInspStyles()">
         <div id="insp-styles" class="insp-scroll"></div>
+        <div id="insp-html-editor" class="insp-scroll" style="display:none;flex-direction:column;gap:6px">
+          <textarea id="insp-html-code" style="flex:1;min-height:110px;width:100%;background:var(--field);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:8px;font-family:inherit;font-size:12px;resize:none;user-select:text"></textarea>
+          <div style="display:flex;gap:6px;justify-content:flex-end">
+            <button class="pill-btn" onclick="deleteSelectedNode()">Delete Element</button>
+            <button class="pill-btn" style="background:var(--focus);color:#fff;border-color:var(--focus)" onclick="applyEditedHtml()">Apply HTML</button>
+          </div>
+        </div>
       </div>
     </div>
     <div id="insp-console-view" class="insp-body" style="display:none">
@@ -1201,7 +1212,28 @@
   }
 
   let inspTab = 'dom';
+  let inspStylesSub = 'styles';
   let inspData = null;
+
+  function switchStylesSub(sub) {
+    inspStylesSub = sub;
+    document.getElementById('isub-styles').classList.toggle('active', sub === 'styles');
+    document.getElementById('isub-html').classList.toggle('active', sub === 'html');
+    document.getElementById('insp-filter-styles').style.display = sub === 'styles' ? 'block' : 'none';
+    document.getElementById('insp-styles').style.display = sub === 'styles' ? 'block' : 'none';
+    document.getElementById('insp-html-editor').style.display = sub === 'html' ? 'flex' : 'none';
+  }
+
+  function applyEditedHtml() {
+    const path = inspData?.selectedPath || [];
+    const code = document.getElementById('insp-html-code')?.value ?? '';
+    send({ cmd: 'inspector_run', js: `window.__mdfInspector.editHtml(${JSON.stringify(path)},${JSON.stringify(code)})` });
+  }
+
+  function deleteSelectedNode() {
+    const path = inspData?.selectedPath || [];
+    send({ cmd: 'inspector_run', js: `window.__mdfInspector.deleteNode(${JSON.stringify(path)})` });
+  }
 
   window.setInspectorOpen = function(open) {
     const el = document.getElementById('docked-inspector');
@@ -1346,6 +1378,7 @@
         const txt = node.text ? ` <span class="dom-text">${esc(node.text)}</span>` : '';
         row.innerHTML = `<span class="dom-tag">&lt;${esc(node.tag)}</span><span class="dom-attr">${attrs}</span><span class="dom-tag">&gt;</span>${txt}`;
         row.onclick = () => send({ cmd: 'inspect_select_node', path: node.path });
+        row.ondblclick = () => { send({ cmd: 'inspect_select_node', path: node.path }); switchStylesSub('html'); };
         root.appendChild(row);
       }
       for (const ch of (node.children || [])) walk(ch, depth + 1);
@@ -1375,6 +1408,10 @@
       </div>`;
     }
     pane.innerHTML = html;
+    const codeBox = document.getElementById('insp-html-code');
+    if (codeBox && document.activeElement !== codeBox) {
+      codeBox.value = st.outerHtml || '';
+    }
   }
 
   function renderInspLogs() {
