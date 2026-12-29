@@ -275,8 +275,18 @@
   .insp-actions { display: flex; align-items: center; gap: 4px; }
   .insp-body { flex: 1; display: flex; min-height: 0; overflow: hidden; font-family: Consolas, "Cascadia Code", monospace; font-size: 12px; }
   .insp-pane { flex: 1; overflow: auto; padding: 8px; min-width: 0; user-select: text; }
-  .insp-pane-col { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 8px; }
-  .insp-pane-col + .insp-pane-col { border-left: 1px solid var(--border); max-width: 42%; }
+  .insp-pane-col { flex: 1; display: flex; flex-direction: column; min-width: 180px; min-height: 0; padding: 8px; }
+  .insp-col-right { flex: 0 0 42%; min-width: 200px; max-width: 75%; }
+  .insp-col-resizer {
+    width: 6px;
+    cursor: ew-resize;
+    background: var(--border);
+    background-clip: content-box;
+    padding: 0 2px;
+    flex-shrink: 0;
+    transition: background-color 0.12s;
+  }
+  .insp-col-resizer:hover, .insp-col-resizer.dragging { background-color: var(--focus); padding: 0 1px; }
   .insp-scroll { flex: 1; overflow: auto; min-height: 0; user-select: text; }
   .insp-pane + .insp-pane { border-left: 1px solid var(--border); max-width: 40%; }
   .dom-node { padding: 2px 6px; border-radius: 4px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1002,7 +1012,8 @@
         <input id="insp-search-html" class="insp-filter" type="text" placeholder="Search HTML..." oninput="renderInspTree()">
         <div id="insp-tree" class="insp-scroll"></div>
       </div>
-      <div class="insp-pane-col">
+      <div id="insp-col-resizer" class="insp-col-resizer" title="Drag to resize columns"></div>
+      <div id="insp-styles-col" class="insp-pane-col insp-col-right">
         <input id="insp-filter-styles" class="insp-filter" type="text" placeholder="Filter Styles..." oninput="renderInspStyles()">
         <div id="insp-styles" class="insp-scroll"></div>
       </div>
@@ -1229,6 +1240,30 @@
       dragging = false;
       resizer.classList.remove('dragging');
       send({ cmd: 'set_inspector_height', height: panel.getBoundingClientRect().height });
+    });
+  })();
+
+  (function initInspectorColResize() {
+    const resizer = document.getElementById('insp-col-resizer');
+    const rightCol = document.getElementById('insp-styles-col');
+    const domView = document.getElementById('insp-dom-view');
+    if (!resizer || !rightCol || !domView) return;
+    let dragging = false;
+    resizer.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      dragging = true;
+      resizer.classList.add('dragging');
+    });
+    window.addEventListener('mousemove', (e) => {
+      if (!dragging) return;
+      const rect = domView.getBoundingClientRect();
+      const rightW = Math.max(200, Math.min(rect.width - 180, rect.right - e.clientX));
+      rightCol.style.flex = `0 0 ${Math.round(rightW)}px`;
+    });
+    window.addEventListener('mouseup', () => {
+      if (!dragging) return;
+      dragging = false;
+      resizer.classList.remove('dragging');
     });
   })();
 
