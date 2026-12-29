@@ -153,6 +153,30 @@
     cursor: pointer;
   }
   .findbar button:hover { background: var(--hover); color: var(--text); }
+  .resp-bar {
+    height: 38px;
+    background: var(--tabbar);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 0 12px;
+    font-size: 12px;
+  }
+  .resp-bar[hidden] { display: none; }
+  .resp-bar button, .resp-bar input {
+    height: 26px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--field);
+    color: var(--text);
+    font-size: 12px;
+    padding: 0 8px;
+  }
+  .resp-bar button { cursor: pointer; }
+  .resp-bar button:hover { background: var(--hover); }
+  .resp-bar input { width: 64px; text-align: center; user-select: text; }
 
   /* Centered Capsule Address Bar */
   .addr-wrap {
@@ -773,6 +797,17 @@
       <button title="Close" onclick="hideFindBar()">×</button>
     </div>
     <div id="tabbar" class="tabbar"></div>
+    <div id="resp-bar" class="resp-bar" hidden>
+      <span style="color:var(--dim);font-weight:600">Responsive</span>
+      <button onclick="setRespSize(390,844)">Mobile</button>
+      <button onclick="setRespSize(768,1024)">Tablet</button>
+      <button onclick="setRespSize(1280,800)">Desktop</button>
+      <input id="resp-w" type="number" min="240" max="3840" value="390" onchange="applyRespInputs()">
+      <span style="color:var(--dim)">×</span>
+      <input id="resp-h" type="number" min="240" max="2160" value="844" onchange="applyRespInputs()">
+      <button title="Rotate" onclick="rotateResp()">↻</button>
+      <button title="Exit Responsive Mode" onclick="send({cmd:'toggle_responsive'})">×</button>
+    </div>
   </header>
 
   <div id="context-menu" class="context-menu" hidden>
@@ -785,6 +820,7 @@
     <div class="separator"></div>
     <button onclick="contextAction('page-source')"><span class="context-label">View Page Source</span></button>
     <button onclick="contextAction('accessibility')"><span class="context-label">Inspect Accessibility Properties</span></button>
+    <button onclick="contextAction('responsive')"><span class="context-label">Responsive Design Mode</span></button>
     <button onclick="contextAction('inspect')"><span class="context-label">Inspect (Q)</span></button>
   </div>
 
@@ -926,7 +962,38 @@
       case 'inspect':
         send({ cmd: 'inspect_element' });
         break;
+      case 'responsive':
+        send({ cmd: 'toggle_responsive' });
+        break;
     }
+  }
+
+  window.setResponsive = function(w, h) {
+    const bar = document.getElementById('resp-bar');
+    if (!bar) return;
+    if (!w || !h) {
+      bar.hidden = true;
+      return;
+    }
+    bar.hidden = false;
+    document.getElementById('resp-w').value = Math.round(w);
+    document.getElementById('resp-h').value = Math.round(h);
+  };
+
+  function setRespSize(w, h) {
+    send({ cmd: 'set_responsive_size', width: w, height: h });
+  }
+
+  function applyRespInputs() {
+    const w = Number(document.getElementById('resp-w').value) || 390;
+    const h = Number(document.getElementById('resp-h').value) || 844;
+    setRespSize(w, h);
+  }
+
+  function rotateResp() {
+    const w = Number(document.getElementById('resp-w').value) || 390;
+    const h = Number(document.getElementById('resp-h').value) || 844;
+    setRespSize(h, w);
   }
 
   document.addEventListener('contextmenu', showContextMenu);

@@ -159,6 +159,7 @@
     addItem("Ask Gemini", "›", () => postIpc({ cmd: "ask_ai", text: sel }));
     addSep();
     addItem("View Page Source", "", () => postIpc({ cmd: "view_page_source" }));
+    addItem("Responsive Design Mode", "", () => postIpc({ cmd: "toggle_responsive" }));
     addItem("Inspect", "F12", () => postIpc({ cmd: "inspect_element" }));
 
     shadow.append(style, menu);

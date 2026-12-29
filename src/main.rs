@@ -275,6 +275,8 @@ enum IpcCmd {
         shift: bool,
     },
     FindInPage { query: String, direction: i8 },
+    ToggleResponsive,
+    SetResponsiveSize { width: f64, height: f64 },
 }
 
 struct Tab {
@@ -861,6 +863,7 @@ fn main() {
     );
     tab_order.push(first_id);
     let mut active_id = first_id;
+    let mut responsive: Option<(f64, f64)> = None;
 
     let sync_ui = |ui: &WebView,
                    tabs: &HashMap<u64, Tab>,
@@ -898,16 +901,31 @@ fn main() {
                   ui: &WebView,
                   tabs: &HashMap<u64, Tab>,
                   active_id: u64,
-                  sidebar_open: bool| {
+                  sidebar_open: bool,
+                  responsive: Option<(f64, f64)>| {
         let size = window.inner_size().to_logical::<f64>(window.scale_factor());
         let _ = ui.set_bounds(Rect {
             position: LogicalPosition::new(0.0, 0.0).into(),
             size: WrySize::new(size.width.max(1.0), size.height.max(1.0)).into(),
         });
         let sx = if sidebar_open { SIDEBAR_W } else { 0.0 };
-        let content_rect = Rect {
-            position: LogicalPosition::new(sx, TOP_CHROME_H).into(),
-            size: WrySize::new((size.width - sx).max(1.0), (size.height - TOP_CHROME_H).max(1.0)).into(),
+        let content_rect = if let Some((rw, rh)) = responsive {
+            let top = TOP_CHROME_H + 38.0;
+            let avail_w = (size.width - sx - 32.0).max(160.0);
+            let avail_h = (size.height - top - 32.0).max(160.0);
+            let vw = rw.clamp(240.0, avail_w);
+            let vh = rh.clamp(240.0, avail_h);
+            let x = sx + ((size.width - sx - vw) / 2.0).max(0.0);
+            let y = top + ((size.height - top - vh) / 2.0).max(0.0);
+            Rect {
+                position: LogicalPosition::new(x, y).into(),
+                size: WrySize::new(vw, vh).into(),
+            }
+        } else {
+            Rect {
+                position: LogicalPosition::new(sx, TOP_CHROME_H).into(),
+                size: WrySize::new((size.width - sx).max(1.0), (size.height - TOP_CHROME_H).max(1.0)).into(),
+            }
         };
         for (id, tab) in tabs {
             if let Some(wv) = &tab.webview {
@@ -920,7 +938,7 @@ fn main() {
         }
     };
 
-    layout(&window, &ui_webview, &tabs, active_id, data.settings.sidebar_open);
+    layout(&window, &ui_webview, &tabs, active_id, data.settings.sidebar_open, responsive);
     sync_ui(&ui_webview, &tabs, &tab_order, active_id, &data, incognito);
 
     event_loop.run(move |event, _, control_flow| {
@@ -934,7 +952,7 @@ fn main() {
                 *control_flow = ControlFlow::Exit;
             }
             Event::WindowEvent { event: WindowEvent::Resized(_), .. } => {
-                layout(&window, &ui_webview, &tabs, active_id, data.settings.sidebar_open);
+                layout(&window, &ui_webview, &tabs, active_id, data.settings.sidebar_open, responsive);
             }
             Event::UserEvent(UserEvent::Navigated { id, url }) => {
                 if let Some(t) = tabs.get_mut(&id) {
@@ -1001,7 +1019,7 @@ fn main() {
                 });
                 tab_order.push(id);
                 active_id = id;
-                layout(&window, &ui_webview, &tabs, active_id, data.settings.sidebar_open);
+                layout(&window, &ui_webview, &tabs, active_id, data.settings.sidebar_open, responsive);
                 sync_ui(&ui_webview, &tabs, &tab_order, active_id, &data, incognito);
             }
             Event::UserEvent(UserEvent::DownloadStarted { url, path }) => {
@@ -1024,7 +1042,7 @@ fn main() {
                         &mut data,
                     );
                 }
-                layout(&window, &ui_webview, &tabs, active_id, data.settings.sidebar_open);
+                layout(&window, &ui_webview, &tabs, active_id, data.settings.sidebar_open, responsive);
                 sync_ui(&ui_webview, &tabs, &tab_order, active_id, &data, incognito);
             }
             Event::UserEvent(UserEvent::Ipc(raw)) => {
@@ -1526,9 +1544,25 @@ fn main() {
                             let _ = wv.evaluate_script(&script);
                         }
                     }
+                    IpcCmd::ToggleResponsive => {
+                        responsive = if responsive.is_some() { None } else { Some((390.0, 844.0)) };
+                        let js = match responsive {
+                            Some((w, h)) => format!("if(window.setResponsive)window.setResponsive({w},{h});"),
+                            None => "if(window.setResponsive)window.setResponsive(null);".into(),
+                        };
+                        let _ = ui_webview.evaluate_script(&js);
+                    }
+                    IpcCmd::SetResponsiveSize { width, height } => {
+                        let w = width.clamp(240.0, 3840.0);
+                        let h = height.clamp(240.0, 2160.0);
+                        responsive = Some((w, h));
+                        let _ = ui_webview.evaluate_script(&format!(
+                            "if(window.setResponsive)window.setResponsive({w},{h});"
+                        ));
+                    }
                 }
                 apply_accessibility_settings(&tabs, &data.settings);
-                layout(&window, &ui_webview, &tabs, active_id, data.settings.sidebar_open);
+                layout(&window, &ui_webview, &tabs, active_id, data.settings.sidebar_open, responsive);
                 sync_ui(&ui_webview, &tabs, &tab_order, active_id, &data, incognito);
             }
             _ => {}
