@@ -980,7 +980,8 @@
         <button id="insp-pick-btn" class="btn" title="Pick Element on Page" onclick="send({cmd:'inspect_start_picker'})">⌖</button>
         <button id="it-dom" class="insp-tab active" onclick="switchInspTab('dom')">Elements</button>
         <button id="it-console" class="insp-tab" onclick="switchInspTab('console')">Console</button>
-        <button id="it-sources" class="insp-tab" onclick="switchInspTab('sources')">Sources</button>
+        <button id="it-debugger" class="insp-tab" onclick="switchInspTab('debugger')">Debugger</button>
+        <button id="it-sources" class="insp-tab" onclick="switchInspTab('sources')">Style Editor</button>
         <button id="it-network" class="insp-tab" onclick="switchInspTab('network')">Network</button>
         <button id="it-perf" class="insp-tab" onclick="switchInspTab('perf')">Performance</button>
         <button id="it-memory" class="insp-tab" onclick="switchInspTab('memory')">Memory</button>
@@ -1040,6 +1041,11 @@
           <input id="insp-eval" type="text" placeholder="Run JavaScript in active page..." onkeydown="if(event.key==='Enter'){send({cmd:'inspect_eval_console',code:this.value});this.value='';}">
         </div>
       </div>
+    </div>
+    <div id="insp-debugger-view" class="insp-body" style="display:none">
+      <div id="dbg-tree" class="insp-pane" style="flex:0 0 24%;max-width:260px;border-right:1px solid var(--border)"></div>
+      <div id="dbg-code" class="insp-pane" style="flex:1;white-space:pre;font-size:11.5px;line-height:1.45;color:var(--text)"></div>
+      <div id="dbg-side" class="insp-pane" style="flex:0 0 30%;max-width:340px;border-left:1px solid var(--border)"></div>
     </div>
     <div id="insp-sources-view" class="insp-body" style="display:none"><div id="insp-sources" class="insp-pane"></div></div>
     <div id="insp-network-view" class="insp-body" style="display:none">
@@ -1331,7 +1337,7 @@
 
   function switchInspTab(tab) {
     inspTab = tab;
-    const mainTabs = ['dom', 'console', 'sources', 'network', 'perf', 'memory', 'storage', 'security', 'audit'];
+    const mainTabs = ['dom', 'console', 'debugger', 'sources', 'network', 'perf', 'memory', 'storage', 'security', 'audit'];
     for (const id of mainTabs) {
       document.getElementById('it-' + id).classList.toggle('active', tab === id);
       document.getElementById('insp-' + id + '-view').style.display = tab === id ? 'flex' : 'none';
@@ -1346,6 +1352,7 @@
     renderInspTree();
     renderInspStyles();
     renderInspLogs();
+    renderInspDebugger();
     renderInspSources();
     renderInspNetwork();
     renderInspPerf();
@@ -1461,6 +1468,74 @@
     html += `<div style="font-weight:600;color:var(--accent);margin:8px 0 6px">Scripts (${s.scripts.length})</div>`;
     html += s.scripts.map(sc => `<div class="style-row"><span class="style-prop">#${sc.index}</span><span class="net-url">${esc(sc.src)}</span></div>`).join('');
     box.innerHTML = html;
+  }
+
+  let dbgSelectedKey = 'index';
+
+  function renderInspDebugger() {
+    const treeEl = document.getElementById('dbg-tree');
+    const codeEl = document.getElementById('dbg-code');
+    const sideEl = document.getElementById('dbg-side');
+    if (!treeEl || !codeEl || !sideEl || !inspData || !inspData.sources) return;
+    const s = inspData.sources;
+
+    const byHost = {};
+    for (const sc of (s.scripts || [])) {
+      (byHost[sc.host] = byHost[sc.host] || []).push(sc);
+    }
+    let treeHtml = `<div style="font-weight:600;color:var(--accent);margin-bottom:4px">Main Thread</div>`;
+    treeHtml += `<div class="dom-node ${dbgSelectedKey==='index'?'active':''}" onclick="dbgSelect('index')">(index) HTML</div>`;
+    for (const [host, list] of Object.entries(byHost)) {
+      treeHtml += `<div style="color:var(--dim);font-size:11px;margin:6px 0 2px">${esc(host)}</div>`;
+      for (const sc of list) {
+        const key = 's_' + sc.index;
+        const name = sc.src.split('/').pop() || sc.src;
+        treeHtml += `<div class="dom-node ${dbgSelectedKey===key?'active':''}" onclick="dbgSelect('${key}')" title="${esc(sc.src)}">${esc(name)}</div>`;
+      }
+    }
+    if ((s.iframes || []).length) {
+      treeHtml += `<div style="font-weight:600;color:var(--accent);margin:8px 0 4px">Frames (${s.iframes.length})</div>`;
+      treeHtml += s.iframes.map(u => `<div class="net-url" style="padding:2px 4px" title="${esc(u)}">${esc(u)}</div>`).join('');
+    }
+    treeEl.innerHTML = treeHtml;
+
+    let codeText = s.indexHtml || '';
+    if (dbgSelectedKey.startsWith('s_')) {
+      const idx = Number(dbgSelectedKey.slice(2));
+      const found = (s.scripts || []).find(x => x.index === idx);
+      if (found) codeText = found.code || '';
+    }
+    const numbered = codeText.split('\n').slice(0, 260).map((ln, i) =>
+      `<span style="color:var(--dim);display:inline-block;width:36px;user-select:none">${i + 1}</span>${esc(ln)}`
+    ).join('\n');
+    codeEl.innerHTML = numbered || '<span style="color:var(--dim)">Select a source on the left.</span>';
+
+    let sideHtml = `<div style="font-weight:600;color:var(--accent);margin-bottom:4px">Watch Expressions</div>`;
+    sideHtml += `<input class="insp-filter" placeholder="+ Add watch expression & Enter" onkeydown="if(event.key==='Enter'){send({cmd:'inspector_run',js:'window.__mdfInspector.addWatch('+JSON.stringify(this.value)+')'});this.value='';}">`;
+    sideHtml += (s.watches || []).map((w, i) =>
+      `<div class="style-row"><span class="style-prop" title="${esc(w.expr)}">${esc(w.expr)}</span><span style="flex:1;overflow:hidden;text-overflow:ellipsis">${esc(w.val)}</span><button class="btn" style="width:20px;height:20px" onclick="send({cmd:'inspector_run',js:'window.__mdfInspector.removeWatch(${i})'})">×</button></div>`
+    ).join('');
+
+    sideHtml += `<div style="font-weight:600;color:var(--accent);margin:10px 0 4px">XHR / Fetch Breakpoint</div>
+      <input class="insp-filter" value="${esc(s.watchXhrPattern || '')}" placeholder="URL substring to watch..." onchange="send({cmd:'inspector_run',js:'window.__mdfInspector.setXhrWatch('+JSON.stringify(this.value)+')'})">`;
+
+    sideHtml += `<div style="font-weight:600;color:var(--accent);margin:8px 0 4px">Event Listener</div>
+      <label style="display:flex;gap:6px;align-items:center;margin-bottom:6px"><input type="checkbox" ${s.watchClickEvents?'checked':''} onchange="send({cmd:'inspector_run',js:'window.__mdfInspector.setClickWatch('+this.checked+')'})"> Log click events</label>`;
+
+    sideHtml += `<div style="font-weight:600;color:var(--accent);margin:8px 0 4px">DOM Mutation Watch</div>
+      <input class="insp-filter" value="${esc(s.watchDomSelector || '')}" placeholder="CSS selector (e.g. #app, body)" onchange="send({cmd:'inspector_run',js:'window.__mdfInspector.setDomWatch('+JSON.stringify(this.value)+')'})">`;
+
+    sideHtml += `<div style="display:flex;justify-content:space-between;align-items:center;margin:8px 0 4px">
+      <span style="font-weight:600;color:var(--accent)">Debugger Events</span>
+      <button class="pill-btn" style="padding:2px 6px;font-size:11px" onclick="send({cmd:'inspector_run',js:'window.__mdfInspector.clearDbgEvents()'})">Clear</button>
+    </div>`;
+    sideHtml += (s.dbgEvents || []).map(ev => `<div class="console-row info">${esc(ev)}</div>`).join('') || '<div style="color:var(--dim)">No events captured yet.</div>';
+    sideEl.innerHTML = sideHtml;
+  }
+
+  function dbgSelect(key) {
+    dbgSelectedKey = key;
+    renderInspDebugger();
   }
 
   function renderInspPerf() {

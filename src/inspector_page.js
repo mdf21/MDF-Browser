@@ -5,6 +5,12 @@
   const logs = [];
   const netLogs = [];
   const changes = [];
+  const watchExprs = ["location.href", "document.title"];
+  const dbgEvents = [];
+  let watchXhrPattern = "";
+  let watchDomSelector = "";
+  let watchClickEvents = false;
+  let domObserver = null;
   const MAX_LOGS = 120;
   let selectedPath = [0];
   let pickerActive = false;
@@ -31,7 +37,19 @@
       if (orig) orig(...args);
     };
   }
-  window.addEventListener("error", (e) => pushLog("error", [e.message || "Script error"]));
+  window.addEventListener("error", (e) => {
+    pushLog("error", [e.message || "Script error", e.filename ? `(${e.filename}:${e.lineno})` : ""]);
+  });
+  window.addEventListener("unhandledrejection", (e) => {
+    pushLog("error", ["Unhandled Promise Rejection:", e.reason?.message || String(e.reason)]);
+  });
+  window.addEventListener("click", (e) => {
+    if (!watchClickEvents || pickerActive) return;
+    const t = e.target;
+    const desc = t ? `<${t.tagName.toLowerCase()}${t.id ? "#" + t.id : ""}>` : "unknown";
+    dbgEvents.unshift(`[click] ${desc} at (${e.clientX},${e.clientY})`);
+    if (dbgEvents.length > 50) dbgEvents.pop();
+  }, true);
 
   function pushNet(entry) {
     netLogs.unshift(entry);
@@ -48,6 +66,10 @@
         throw new TypeError("Simulated offline in MDF DevTools");
       }
       if (netSlowMs > 0) await new Promise(r => setTimeout(r, netSlowMs));
+      if (watchXhrPattern && url.includes(watchXhrPattern)) {
+        dbgEvents.unshift(`[XHR/fetch match] ${method} ${url}`);
+        if (dbgEvents.length > 50) dbgEvents.pop();
+      }
       const t0 = performance.now();
       try {
         const res = await origFetch(input, init);
@@ -165,12 +187,39 @@
       len: (s.textContent || "").length,
       text: (s.textContent || "").slice(0, 6000),
     }));
-    const scripts = Array.from(document.querySelectorAll("script")).map((s, i) => ({
-      index: i,
-      src: s.src || "(inline)",
-      len: (s.textContent || "").length,
-    }));
-    return { styles, scripts };
+    const scripts = Array.from(document.querySelectorAll("script")).map((s, i) => {
+      let host = location.host || "local";
+      if (s.src) {
+        try { host = new URL(s.src, location.href).host || host; } catch {}
+      }
+      return {
+        index: i,
+        host,
+        src: s.src || `<inline script #${i}>`,
+        len: (s.textContent || "").length,
+        code: s.src ? `// External script: ${s.src}\n// (Loaded from ${host})` : (s.textContent || "").slice(0, 8000),
+      };
+    });
+    const iframes = Array.from(document.querySelectorAll("iframe")).map(f => f.src || "(about:blank)").slice(0, 15);
+    const watches = watchExprs.map(expr => {
+      try {
+        const val = (0, eval)(expr);
+        return { expr, val: typeof val === "object" ? JSON.stringify(val) : String(val) };
+      } catch (err) {
+        return { expr, val: "Error: " + (err?.message || String(err)) };
+      }
+    });
+    return {
+      styles,
+      scripts,
+      iframes,
+      indexHtml: ("<!DOCTYPE html>\n" + document.documentElement.outerHTML).slice(0, 12000),
+      watches,
+      dbgEvents,
+      watchXhrPattern,
+      watchDomSelector,
+      watchClickEvents,
+    };
   }
 
   function collectPerf() {
@@ -431,6 +480,35 @@
     },
     clearLogs() { logs.length = 0; sendSnapshot(); },
     clearNet() { netLogs.length = 0; sendSnapshot(); },
+    addWatch(expr) {
+      const e = String(expr || "").trim();
+      if (e && !watchExprs.includes(e)) watchExprs.push(e);
+      sendSnapshot();
+    },
+    removeWatch(idx) {
+      if (idx >= 0 && idx < watchExprs.length) watchExprs.splice(idx, 1);
+      sendSnapshot();
+    },
+    setXhrWatch(pat) { watchXhrPattern = String(pat || "").trim(); sendSnapshot(); },
+    setClickWatch(on) { watchClickEvents = !!on; sendSnapshot(); },
+    setDomWatch(sel) {
+      watchDomSelector = String(sel || "").trim();
+      if (domObserver) { domObserver.disconnect(); domObserver = null; }
+      if (watchDomSelector) {
+        try {
+          const target = document.querySelector(watchDomSelector);
+          if (target) {
+            domObserver = new MutationObserver((muts) => {
+              dbgEvents.unshift(`[DOM ${muts[0]?.type || "mutation"}] ${watchDomSelector}`);
+              if (dbgEvents.length > 50) dbgEvents.pop();
+            });
+            domObserver.observe(target, { attributes: true, childList: true, subtree: true });
+          }
+        } catch {}
+      }
+      sendSnapshot();
+    },
+    clearDbgEvents() { dbgEvents.length = 0; sendSnapshot(); },
     eval(code) {
       pushLog("info", ["> " + code]);
       try {
