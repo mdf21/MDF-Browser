@@ -794,6 +794,19 @@
       yahoo_enabled: true,
       yandex_enabled: true,
       custom_search_engines: [],
+      startup_mode: 0,
+      restore_previous_tabs: false,
+      always_show_sidebar: false,
+      homepage: 'mdf://home',
+      new_window_page: 0,
+      new_tab_page: 0,
+      home_shortcuts: true,
+      sponsored_shortcuts: false,
+      weather: true,
+      recent_activity: true,
+      web_search: true,
+      stories: true,
+      restore_tabs: false,
       zoom_text_only: false,
       default_font_size: 16,
       minimum_font_size: 16,
@@ -1208,7 +1221,40 @@
     }
     if (category === 'startup') {
       return `<h1 class="settings-title">Home and startup</h1>
-        <div class="settings-panel"><label class="settings-check"><input type="checkbox" ${s.sidebar_open ? 'checked' : ''} onchange="send({cmd:'toggle_sidebar'})">Show sidebar on startup</label></div>`;
+        <div class="settings-panel">
+          <h2>Startup</h2>
+          <label class="settings-check"><input type="radio" name="startup-mode" ${s.startup_mode===0?'checked':''} onchange="send({cmd:'set_startup_mode',value:0})">Open a new window</label>
+          <label class="settings-check"><input type="radio" name="startup-mode" ${s.startup_mode===1?'checked':''} onchange="send({cmd:'set_startup_mode',value:1})">Open the previous windows and tabs</label>
+          <label class="settings-check"><input type="checkbox" ${s.restore_previous_tabs?'checked':''} onchange="send({cmd:'set_restore_previous_tabs',value:this.checked})">Restore previous tabs automatically</label>
+          <label class="settings-check"><input type="checkbox" ${s.always_show_sidebar?'checked':''} onchange="send({cmd:'set_always_show_sidebar',value:this.checked})">Always show sidebar on startup</label>
+        </div>
+        <div class="settings-panel">
+          <h2>Homepage and new windows</h2>
+          <div class="setting-row"><span>Homepage</span><input type="text" value="${esc(s.homepage)}" onchange="send({cmd:'set_homepage',value:this.value})" placeholder="mdf://home"></div>
+          <div class="setting-row"><span>New windows open</span><select onchange="send({cmd:'set_new_window_page',value:Number(this.value)})">
+            <option value="0" ${s.new_window_page===0?'selected':''}>Home page</option>
+            <option value="1" ${s.new_window_page===1?'selected':''}>Blank page</option>
+            <option value="2" ${s.new_window_page===2?'selected':''}>Restore previous session</option>
+          </select></div>
+          <div class="setting-row"><span>New tabs open</span><select onchange="send({cmd:'set_new_tab_page',value:Number(this.value)})">
+            <option value="0" ${s.new_tab_page===0?'selected':''}>Home page</option>
+            <option value="1" ${s.new_tab_page===1?'selected':''}>Blank page</option>
+          </select></div>
+          <button class="pill-btn" onclick="send({cmd:'navigate',url:state.settings.homepage})">Open home page</button>
+        </div>
+        <div class="settings-panel">
+          <h2>Browser Home</h2>
+          <label class="settings-check"><input type="checkbox" ${s.home_shortcuts?'checked':''} onchange="send({cmd:'set_home_shortcuts',value:this.checked})">Shortcuts</label>
+          <label class="settings-check"><input type="checkbox" ${s.sponsored_shortcuts?'checked':''} onchange="send({cmd:'set_sponsored_shortcuts',value:this.checked})">Sponsored shortcuts</label>
+          <label class="settings-check"><input type="checkbox" ${s.weather?'checked':''} onchange="send({cmd:'set_weather',value:this.checked})">Weather</label>
+          <label class="settings-check"><input type="checkbox" ${s.recent_activity?'checked':''} onchange="send({cmd:'set_recent_activity',value:this.checked})">Recent activity</label>
+          <label class="settings-check"><input type="checkbox" ${s.web_search?'checked':''} onchange="send({cmd:'set_web_search',value:this.checked})">Web search</label>
+          <label class="settings-check"><input type="checkbox" ${s.stories?'checked':''} onchange="send({cmd:'set_stories',value:this.checked})">Stories</label>
+        </div>
+        <div class="settings-panel">
+          <h2>Restore session</h2>
+          <label class="settings-check"><input type="checkbox" ${s.restore_tabs?'checked':''} onchange="send({cmd:'set_restore_tabs',value:this.checked})">Restore tabs from previous session</label>
+        </div>`;
     }
     if (category === 'tabs') {
       return `<h1 class="settings-title">Tabs and browsing</h1>
@@ -1430,7 +1476,19 @@
           <div id="home-suggestions" class="home-suggestions" hidden></div>
         </div>
         <div class="section-title">Favorites</div>
-        <div class="tiles">${tiles}</div>
+        ${state.settings.home_shortcuts ? `<div class="tiles">${tiles}</div>` : ''}
+        ${state.settings.web_search ? `
+          <div class="section-title">Search</div>
+          <div class="tile"><div class="tile-icon">S</div><div class="tile-title">Search the web</div></div>` : ''}
+        ${state.settings.recent_activity ? `
+          <div class="section-title">Recent activity</div>
+          <div class="tiles">${state.history.slice(0,6).map(h => `<div class="tile" onclick="send({cmd:'navigate',url:${JSON.stringify(h.url)}})"><div class="tile-icon">H</div><div class="tile-title">${esc(h.title || h.url)}</div></div>`).join('')}</div>` : ''}
+        ${state.settings.stories ? `
+          <div class="section-title">Stories</div>
+          <p style="color:var(--dim)">Stories are managed by your selected news source.</p>` : ''}
+        ${state.settings.weather ? `
+          <div class="section-title">Weather</div>
+          <p style="color:var(--dim)">Weather widget is available when a location is configured.</p>` : ''}
       </div>`;
     }
   }

@@ -246,6 +246,19 @@ enum IpcCmd {
     AddSearchEngine { name: String, shortcut: String, url_template: String },
     UpdateSearchEngine { id: usize, name: String, shortcut: String, url_template: String },
     SetCustomSearchEngineEnabled { id: usize, value: bool },
+    SetStartupMode { value: usize },
+    SetRestorePreviousTabs { value: bool },
+    SetAlwaysShowSidebar { value: bool },
+    SetHomepage { value: String },
+    SetNewWindowPage { value: usize },
+    SetNewTabPage { value: usize },
+    SetHomeShortcuts { value: bool },
+    SetSponsoredShortcuts { value: bool },
+    SetWeather { value: bool },
+    SetRecentActivity { value: bool },
+    SetWebSearch { value: bool },
+    SetStories { value: bool },
+    SetRestoreTabs { value: bool },
     Shortcut {
         key: String,
         code: String,
@@ -394,10 +407,14 @@ fn apply_shortcut(
         ShortcutAction::NewTab => {
             let id = *next_id;
             *next_id += 1;
+            let url = match data.settings.new_tab_page {
+                1 => "about:blank",
+                _ => data.settings.homepage.as_str(),
+            };
             tabs.insert(id, Tab {
                 id,
                 title: "Home".into(),
-                url: "mdf://home".into(),
+                url: url.to_string(),
                 webview: None,
                 loading: false,
                 favicon: String::new(),
@@ -582,7 +599,7 @@ fn base64_encode(bytes: &[u8]) -> String {
     output
 }
 
-fn spawn_browser_window(incognito: bool) {
+fn spawn_browser_window_with_page(incognito: bool, page: usize, homepage: &str) {
     let Ok(executable) = std::env::current_exe() else {
         eprintln!("Failed to locate MDF Browser executable");
         return;
@@ -590,6 +607,18 @@ fn spawn_browser_window(incognito: bool) {
     let mut command = std::process::Command::new(executable);
     if incognito {
         command.arg("--incognito");
+    }
+    match page {
+        1 => {
+            command.arg("--blank");
+        }
+        2 => {
+            command.arg("--restore");
+        }
+        _ => {
+            command.arg("--homepage");
+            command.arg(homepage);
+        }
     }
     if let Err(error) = command.spawn() {
         eprintln!("Failed to open MDF Browser window: {error}");
@@ -737,6 +766,14 @@ fn main() {
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy: EventLoopProxy<UserEvent> = event_loop.create_proxy();
     let incognito = std::env::args().any(|arg| arg == "--incognito");
+    let args: Vec<String> = std::env::args().collect();
+    let requested_blank = args.iter().any(|arg| arg == "--blank");
+    let requested_restore = args.iter().any(|arg| arg == "--restore");
+    let homepage_arg = args
+        .iter()
+        .position(|arg| arg == "--homepage")
+        .and_then(|index| args.get(index + 1))
+        .cloned();
 
     let window = WindowBuilder::new()
         .with_title("MDF Browser")
@@ -767,7 +804,13 @@ fn main() {
         Tab {
             id: first_id,
             title: "Home".into(),
-            url: "mdf://home".into(),
+            url: if requested_blank {
+                "about:blank".into()
+            } else if requested_restore {
+                data.settings.homepage.clone()
+            } else {
+                homepage_arg.unwrap_or_else(|| "mdf://home".into())
+            },
             webview: None,
             loading: false,
             favicon: String::new(),
@@ -948,12 +991,16 @@ fn main() {
                     IpcCmd::NewTab => {
                         let id = next_id;
                         next_id += 1;
+                        let url = match data.settings.new_tab_page {
+                            1 => "about:blank",
+                            _ => data.settings.homepage.as_str(),
+                        };
                         tabs.insert(
                             id,
                             Tab {
                                 id,
                                 title: "Home".into(),
-                                url: "mdf://home".into(),
+                                url: url.to_string(),
                                 webview: None,
                                 loading: false,
                                 favicon: String::new(),
@@ -1141,6 +1188,59 @@ fn main() {
                             data.save_settings();
                         }
                     }
+                    IpcCmd::SetStartupMode { value } => {
+                        data.settings.startup_mode = value;
+                        data.save_settings();
+                    }
+                    IpcCmd::SetRestorePreviousTabs { value } => {
+                        data.settings.restore_previous_tabs = value;
+                        data.save_settings();
+                    }
+                    IpcCmd::SetAlwaysShowSidebar { value } => {
+                        data.settings.always_show_sidebar = value;
+                        data.settings.sidebar_open = value;
+                        data.save_settings();
+                    }
+                    IpcCmd::SetHomepage { value } => {
+                        data.settings.homepage = value;
+                        data.save_settings();
+                    }
+                    IpcCmd::SetNewWindowPage { value } => {
+                        data.settings.new_window_page = value;
+                        data.save_settings();
+                    }
+                    IpcCmd::SetNewTabPage { value } => {
+                        data.settings.new_tab_page = value;
+                        data.save_settings();
+                    }
+                    IpcCmd::SetHomeShortcuts { value } => {
+                        data.settings.home_shortcuts = value;
+                        data.save_settings();
+                    }
+                    IpcCmd::SetSponsoredShortcuts { value } => {
+                        data.settings.sponsored_shortcuts = value;
+                        data.save_settings();
+                    }
+                    IpcCmd::SetWeather { value } => {
+                        data.settings.weather = value;
+                        data.save_settings();
+                    }
+                    IpcCmd::SetRecentActivity { value } => {
+                        data.settings.recent_activity = value;
+                        data.save_settings();
+                    }
+                    IpcCmd::SetWebSearch { value } => {
+                        data.settings.web_search = value;
+                        data.save_settings();
+                    }
+                    IpcCmd::SetStories { value } => {
+                        data.settings.stories = value;
+                        data.save_settings();
+                    }
+                    IpcCmd::SetRestoreTabs { value } => {
+                        data.settings.restore_tabs = value;
+                        data.save_settings();
+                    }
                     IpcCmd::BrowseDownloadFolder => {
                         if let Some(folder) = browse_download_folder() {
                             data.settings.download_folder = folder.to_string_lossy().into_owned();
@@ -1256,10 +1356,18 @@ fn main() {
                         return;
                     }
                     IpcCmd::NewWindow => {
-                        spawn_browser_window(false);
+                        spawn_browser_window_with_page(
+                            false,
+                            data.settings.new_window_page,
+                            &data.settings.homepage,
+                        );
                     }
                     IpcCmd::IncognitoWindow => {
-                        spawn_browser_window(true);
+                        spawn_browser_window_with_page(
+                            true,
+                            data.settings.new_window_page,
+                            &data.settings.homepage,
+                        );
                     }
                     IpcCmd::ClearBrowsingData => data.clear_browsing_data(),
                     IpcCmd::Print => {

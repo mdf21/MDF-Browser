@@ -74,6 +74,19 @@ pub struct Settings {
     pub yahoo_enabled: bool,
     pub yandex_enabled: bool,
     pub custom_search_engines: Vec<CustomSearchEngine>,
+    pub startup_mode: usize,
+    pub restore_previous_tabs: bool,
+    pub always_show_sidebar: bool,
+    pub homepage: String,
+    pub new_window_page: usize,
+    pub new_tab_page: usize,
+    pub home_shortcuts: bool,
+    pub sponsored_shortcuts: bool,
+    pub weather: bool,
+    pub recent_activity: bool,
+    pub web_search: bool,
+    pub stories: bool,
+    pub restore_tabs: bool,
 }
 
 impl Default for Settings {
@@ -116,6 +129,19 @@ impl Default for Settings {
             yahoo_enabled: true,
             yandex_enabled: true,
             custom_search_engines: Vec::new(),
+            startup_mode: 0,
+            restore_previous_tabs: false,
+            always_show_sidebar: false,
+            homepage: "mdf://home".into(),
+            new_window_page: 0,
+            new_tab_page: 0,
+            home_shortcuts: true,
+            sponsored_shortcuts: false,
+            weather: true,
+            recent_activity: true,
+            web_search: true,
+            stories: true,
+            restore_tabs: false,
         }
 
     }
