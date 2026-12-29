@@ -826,6 +826,7 @@ fn main() {
     let ui_proxy = proxy.clone();
     let ui_webview = WebViewBuilder::new()
         .with_html(include_str!("ui.html"))
+        .with_devtools(true)
         .with_ipc_handler(move |req| {
             let _ = ui_proxy.send_event(UserEvent::Ipc(req.body().to_string()));
         })
@@ -1463,7 +1464,9 @@ fn main() {
                     }
                     IpcCmd::InspectElement => {
                         if let Some(wv) = tabs.get(&active_id).and_then(|tab| tab.webview.as_ref()) {
-                            let _ = wv.open_devtools();
+                            wv.open_devtools();
+                        } else {
+                            ui_webview.open_devtools();
                         }
                     }
                     IpcCmd::ZoomIn => {
