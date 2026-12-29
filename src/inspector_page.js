@@ -4,17 +4,17 @@
 
   const logs = [];
   const netLogs = [];
-  const MAX_LOGS = 100;
+  const changes = [];
+  const MAX_LOGS = 120;
   let selectedPath = [0];
   let pickerActive = false;
+  let netOffline = false;
+  let netSlowMs = 0;
 
   function pushLog(level, args) {
     const text = Array.from(args).map(a => {
-      try {
-        return typeof a === "object" ? JSON.stringify(a) : String(a);
-      } catch {
-        return String(a);
-      }
+      try { return typeof a === "object" ? JSON.stringify(a) : String(a); }
+      catch { return String(a); }
     }).join(" ");
     logs.push({
       level,
@@ -43,6 +43,11 @@
     window.fetch = async (input, init) => {
       const url = typeof input === "string" ? input : (input?.url || String(input));
       const method = (init?.method || "GET").toUpperCase();
+      if (netOffline) {
+        pushNet({ method, url, status: "OFFLINE", ms: 0, type: "fetch" });
+        throw new TypeError("Simulated offline in MDF DevTools");
+      }
+      if (netSlowMs > 0) await new Promise(r => setTimeout(r, netSlowMs));
       const t0 = performance.now();
       try {
         const res = await origFetch(input, init);
@@ -94,7 +99,7 @@
 
   function serializeNode(el, path, depth, budget) {
     if (!el || budget.count <= 0 || depth > 7) return null;
-    if (el.id === "__mdf_insp_hl") return null;
+    if (el.id === "__mdf_insp_hl" || el.id === "__mdf_render_style") return null;
     budget.count--;
     const tag = (el.tagName || "").toLowerCase();
     if (!tag) return null;
@@ -116,7 +121,7 @@
   }
 
   function getStyles(el) {
-    if (!el) return { computed: {}, inline: "" };
+    if (!el) return { computed: {}, box: {} };
     const cs = window.getComputedStyle(el);
     const props = [
       "display", "position", "top", "left", "width", "height",
@@ -126,24 +131,143 @@
     ];
     const computed = {};
     for (const p of props) computed[p] = cs.getPropertyValue(p);
+    const r = el.getBoundingClientRect ? el.getBoundingClientRect() : { width: 0, height: 0 };
+    const box = {
+      w: Math.round(r.width), h: Math.round(r.height),
+      mt: cs.marginTop, mr: cs.marginRight, mb: cs.marginBottom, ml: cs.marginLeft,
+      bt: cs.borderTopWidth, br: cs.borderRightWidth, bb: cs.borderBottomWidth, bl: cs.borderLeftWidth,
+      pt: cs.paddingTop, pr: cs.paddingRight, pb: cs.paddingBottom, pl: cs.paddingLeft,
+    };
     return {
       tag: (el.tagName || "").toLowerCase(),
       id: el.id || "",
       cls: typeof el.className === "string" ? el.className.trim() : "",
-      inline: el.getAttribute("style") || "",
       computed,
+      box,
     };
   }
 
   function readStorage(store) {
     const out = [];
     try {
-      for (let i = 0; i < Math.min(store.length, 50); i++) {
+      for (let i = 0; i < Math.min(store.length, 60); i++) {
         const k = store.key(i);
-        out.push({ key: k, value: String(store.getItem(k) || "").slice(0, 120) });
+        out.push({ key: k, value: String(store.getItem(k) || "").slice(0, 140) });
       }
     } catch {}
     return out;
+  }
+
+  function collectSources() {
+    const styles = Array.from(document.querySelectorAll("style")).map((s, i) => ({
+      index: i,
+      len: (s.textContent || "").length,
+      text: (s.textContent || "").slice(0, 6000),
+    }));
+    const scripts = Array.from(document.querySelectorAll("script")).map((s, i) => ({
+      index: i,
+      src: s.src || "(inline)",
+      len: (s.textContent || "").length,
+    }));
+    return { styles, scripts };
+  }
+
+  function collectPerf() {
+    const nav = performance.getEntriesByType?.("navigation")?.[0];
+    const paints = performance.getEntriesByType?.("paint") || [];
+    const fcp = paints.find(p => p.name === "first-contentful-paint");
+    const mem = performance.memory ? {
+      usedMB: (performance.memory.usedJSHeapSize / 1048576).toFixed(1),
+      totalMB: (performance.memory.totalJSHeapSize / 1048576).toFixed(1),
+      limitMB: (performance.memory.jsHeapSizeLimit / 1048576).toFixed(0),
+    } : null;
+    return {
+      domNodes: document.getElementsByTagName("*").length,
+      dcl: nav ? Math.round(nav.domContentLoadedEventEnd) : 0,
+      load: nav ? Math.round(nav.loadEventEnd) : 0,
+      fcp: fcp ? Math.round(fcp.startTime) : 0,
+      mem,
+    };
+  }
+
+  function collectAudit() {
+    const imgs = Array.from(document.querySelectorAll("img"));
+    const noAlt = imgs.filter(i => !i.hasAttribute("alt") || !i.alt.trim()).length;
+    const h1Count = document.querySelectorAll("h1").length;
+    const hasLang = !!document.documentElement.getAttribute("lang");
+    const hasTitle = !!(document.title || "").trim();
+    const hasViewport = !!document.querySelector('meta[name="viewport"]');
+    const isHttps = location.protocol === "https:";
+    const insecureLinks = Array.from(document.querySelectorAll("a[href^='http://'],img[src^='http://'],script[src^='http://']")).length;
+    const errCount = logs.filter(l => l.level === "error").length;
+
+    const issues = [];
+    if (!hasTitle) issues.push({ sev: "warn", msg: "Missing <title> tag" });
+    if (!hasLang) issues.push({ sev: "warn", msg: "Missing lang attribute on <html>" });
+    if (!hasViewport) issues.push({ sev: "warn", msg: "Missing viewport meta tag for mobile" });
+    if (noAlt > 0) issues.push({ sev: "warn", msg: `${noAlt} <img> element(s) missing alt text` });
+    if (h1Count === 0) issues.push({ sev: "info", msg: "No <h1> heading found" });
+    if (!isHttps) issues.push({ sev: "error", msg: `Insecure protocol: ${location.protocol}` });
+    if (insecureLinks > 0) issues.push({ sev: "warn", msg: `${insecureLinks} insecure http:// resource/link(s)` });
+    if (errCount > 0) issues.push({ sev: "error", msg: `${errCount} JavaScript console error(s)` });
+
+    const score = Math.max(20, 100 - issues.length * 10);
+    return {
+      score,
+      isHttps,
+      origin: location.origin,
+      protocol: location.protocol,
+      hasCsp: !!document.querySelector('meta[http-equiv="Content-Security-Policy"]'),
+      issues,
+      headings: Array.from(document.querySelectorAll("h1,h2,h3,h4")).slice(0, 30).map(h => ({
+        tag: h.tagName.toLowerCase(),
+        text: (h.textContent || "").trim().slice(0, 50),
+      })),
+    };
+  }
+
+  function collectResources() {
+    return (performance.getEntriesByType?.("resource") || []).slice(-60).map(r => ({
+      method: "RES",
+      url: r.name,
+      status: r.initiatorType || "res",
+      ms: Math.round(r.duration || 0),
+    }));
+  }
+
+  function collectMediaAndAnim() {
+    const media = Array.from(document.querySelectorAll("video,audio,img")).slice(0, 40).map(el => ({
+      tag: el.tagName.toLowerCase(),
+      src: el.currentSrc || el.src || "(no src)",
+      size: el.tagName === "IMG" ? `${el.naturalWidth}×${el.naturalHeight}` : `${el.videoWidth || 0}×${el.videoHeight || 0}`,
+    }));
+    const anims = (document.getAnimations ? document.getAnimations() : []).slice(0, 30).map((a, i) => ({
+      index: i,
+      name: a.animationName || a.id || "transition",
+      state: a.playState,
+    }));
+    const layers = Array.from(document.querySelectorAll("*")).filter(el => {
+      const z = window.getComputedStyle(el).zIndex;
+      return z && z !== "auto" && z !== "0";
+    }).slice(0, 30).map(el => ({
+      tag: el.tagName.toLowerCase() + (el.id ? "#" + el.id : ""),
+      z: window.getComputedStyle(el).zIndex,
+      pos: window.getComputedStyle(el).position,
+    }));
+    const sheets = Array.from(document.styleSheets || []);
+    let totalRules = 0;
+    let matchedRules = 0;
+    for (const sh of sheets) {
+      try {
+        for (const rule of sh.cssRules || []) {
+          if (rule.selectorText) {
+            totalRules++;
+            try { if (document.querySelector(rule.selectorText)) matchedRules++; } catch {}
+          }
+        }
+      } catch {}
+    }
+    return { media, anims, layers, coverage: { totalRules, matchedRules } };
   }
 
   function highlight(el, persist) {
@@ -167,7 +291,7 @@
     }
   }
 
-  function sendSnapshot() {
+  function sendSnapshot(extra) {
     if (!window.ipc) return;
     const tree = serializeNode(document.documentElement, [], 0, { count: 280 });
     const el = nodeByPath(selectedPath);
@@ -176,13 +300,21 @@
       selectedPath,
       styles: getStyles(el),
       logs,
-      network: netLogs,
+      network: netLogs.concat(collectResources()),
       storage: {
         local: readStorage(window.localStorage),
         session: readStorage(window.sessionStorage),
         cookie: document.cookie || "",
       },
+      sources: collectSources(),
+      perf: collectPerf(),
+      audit: collectAudit(),
+      extras: collectMediaAndAnim(),
+      changes,
+      netCond: { offline: netOffline, slowMs: netSlowMs },
+      ua: navigator.userAgent,
       pickerActive,
+      searchResults: extra?.searchResults || null,
     });
     window.ipc.postMessage(JSON.stringify({ cmd: "inspector_data", payload }));
   }
@@ -207,27 +339,72 @@
   }, true);
 
   window.__mdfInspector = {
-    refresh() {
-      sendSnapshot();
-    },
-    startPicker() {
-      pickerActive = !pickerActive;
-      sendSnapshot();
-    },
+    refresh() { sendSnapshot(); },
+    startPicker() { pickerActive = !pickerActive; sendSnapshot(); },
     select(path) {
       selectedPath = Array.isArray(path) ? path : [];
-      const el = nodeByPath(selectedPath);
-      highlight(el, false);
+      highlight(nodeByPath(selectedPath), false);
       sendSnapshot();
     },
     setStyle(path, prop, value) {
       const el = nodeByPath(path);
       if (el && el.style) {
         el.style.setProperty(prop, value);
+        changes.unshift(`<${el.tagName.toLowerCase()}> ${prop}: ${value}`);
+        if (changes.length > 50) changes.pop();
         highlight(el, false);
       }
       sendSnapshot();
     },
+    updateInlineStyle(index, cssText) {
+      const el = document.querySelectorAll("style")[index];
+      if (el) {
+        el.textContent = cssText;
+        changes.unshift(`<style>[${index}] updated (${cssText.length} chars)`);
+      }
+      sendSnapshot();
+    },
+    setStorage(kind, key, value) {
+      try {
+        const st = kind === "session" ? window.sessionStorage : window.localStorage;
+        if (value === null) st.removeItem(key); else st.setItem(key, value);
+      } catch {}
+      sendSnapshot();
+    },
+    setNetCond(offline, slowMs) {
+      netOffline = !!offline;
+      netSlowMs = Number(slowMs) || 0;
+      sendSnapshot();
+    },
+    setRender(mode, enabled) {
+      let st = document.getElementById("__mdf_render_style");
+      if (!st) {
+        st = document.createElement("style");
+        st.id = "__mdf_render_style";
+        document.head?.appendChild(st);
+      }
+      const rules = window.__mdfRenderRules || (window.__mdfRenderRules = {});
+      rules[mode] = !!enabled;
+      let css = "";
+      if (rules.outlines) css += "* { outline: 1px solid rgba(255,90,90,0.45) !important; }\n";
+      if (rules.grayscale) css += "html { filter: grayscale(1) !important; }\n";
+      if (rules.dark) css += "html { filter: invert(0.92) hue-rotate(180deg) !important; }\n";
+      st.textContent = css;
+    },
+    searchAll(query) {
+      const q = String(query || "").trim().toLowerCase();
+      const hits = [];
+      if (q) {
+        document.querySelectorAll("*").forEach(el => {
+          if (hits.length >= 40) return;
+          const txt = (el.outerHTML || "").slice(0, 180);
+          if (txt.toLowerCase().includes(q)) hits.push(txt.replace(/\s+/g, " "));
+        });
+      }
+      sendSnapshot({ searchResults: hits });
+    },
+    clearLogs() { logs.length = 0; sendSnapshot(); },
+    clearNet() { netLogs.length = 0; sendSnapshot(); },
     eval(code) {
       pushLog("info", ["> " + code]);
       try {

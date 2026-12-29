@@ -208,6 +208,50 @@
   }
   .net-row { display: grid; grid-template-columns: 54px 52px 1fr 56px; gap: 8px; padding: 4px 6px; border-bottom: 1px solid rgba(255,255,255,0.05); align-items: center; }
   .net-url { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim); }
+  .insp-tabs { display: flex; align-items: center; gap: 2px; overflow-x: auto; scrollbar-width: none; position: relative; }
+  .insp-tabs::-webkit-scrollbar { display: none; }
+  .insp-more-menu {
+    position: fixed;
+    right: 12px;
+    bottom: 248px;
+    width: 210px;
+    max-height: 240px;
+    overflow-y: auto;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.45);
+    padding: 4px;
+    z-index: 900;
+  }
+  .insp-more-menu[hidden] { display: none; }
+  .insp-more-menu button {
+    width: 100%;
+    text-align: left;
+    padding: 6px 10px;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text);
+    font-size: 12px;
+    cursor: pointer;
+    display: block;
+  }
+  .insp-more-menu button:hover { background: var(--focus); color: #fff; }
+  .box-model {
+    border: 1px dashed #ff9f0a;
+    background: rgba(255,159,10,0.08);
+    padding: 6px;
+    margin-bottom: 8px;
+    border-radius: 6px;
+    text-align: center;
+    font-size: 11px;
+  }
+  .box-pad { border: 1px solid #30d158; background: rgba(48,209,88,0.08); padding: 5px; margin-top: 3px; border-radius: 4px; }
+  .box-core { background: rgba(10,132,255,0.22); border: 1px solid #0a84ff; padding: 4px; margin-top: 3px; border-radius: 3px; font-weight: 600; }
+  .kpi-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin-bottom: 10px; }
+  .kpi-card { background: var(--field); border: 1px solid var(--border); border-radius: 8px; padding: 10px; }
+  .kpi-val { font-size: 18px; font-weight: 600; color: var(--accent); margin-top: 2px; }
   .insp-head {
     height: 34px;
     background: var(--tabbar);
@@ -924,16 +968,34 @@
     <div class="insp-head">
       <div class="insp-tabs">
         <button id="insp-pick-btn" class="btn" title="Pick Element on Page" onclick="send({cmd:'inspect_start_picker'})">⌖</button>
-        <button id="it-dom" class="insp-tab active" onclick="switchInspTab('dom')">Inspector</button>
+        <button id="it-dom" class="insp-tab active" onclick="switchInspTab('dom')">Elements</button>
         <button id="it-console" class="insp-tab" onclick="switchInspTab('console')">Console</button>
+        <button id="it-sources" class="insp-tab" onclick="switchInspTab('sources')">Sources</button>
         <button id="it-network" class="insp-tab" onclick="switchInspTab('network')">Network</button>
-        <button id="it-storage" class="insp-tab" onclick="switchInspTab('storage')">Storage</button>
+        <button id="it-perf" class="insp-tab" onclick="switchInspTab('perf')">Performance</button>
+        <button id="it-memory" class="insp-tab" onclick="switchInspTab('memory')">Memory</button>
+        <button id="it-storage" class="insp-tab" onclick="switchInspTab('storage')">Application</button>
+        <button id="it-security" class="insp-tab" onclick="switchInspTab('security')">Security</button>
+        <button id="it-audit" class="insp-tab" onclick="switchInspTab('audit')">Audit</button>
+        <button id="it-more" class="insp-tab" title="More Tools" onclick="toggleInspMore(event)">+</button>
       </div>
       <div class="insp-actions">
         <button class="btn" title="Refresh" onclick="send({cmd:'inspect_refresh'})">↻</button>
-        <button class="btn" title="Open Full Edge DevTools" onclick="send({cmd:'open_native_devtools'})">↗</button>
-        <button class="btn" title="Close Inspector" onclick="send({cmd:'toggle_docked_inspector'})">×</button>
+        <button class="btn" title="Close MDF DevTools" onclick="send({cmd:'toggle_docked_inspector'})">×</button>
       </div>
+    </div>
+    <div id="insp-more-menu" class="insp-more-menu" hidden>
+      <button onclick="openMoreTool('issues')">Issues</button>
+      <button onclick="openMoreTool('accessibility')">Accessibility</button>
+      <button onclick="openMoreTool('rendering')">Rendering</button>
+      <button onclick="openMoreTool('animations')">Animations</button>
+      <button onclick="openMoreTool('media')">Media</button>
+      <button onclick="openMoreTool('sensors')">Sensors</button>
+      <button onclick="openMoreTool('search')">Search</button>
+      <button onclick="openMoreTool('changes')">Changes</button>
+      <button onclick="openMoreTool('coverage')">Coverage</button>
+      <button onclick="openMoreTool('netcond')">Network conditions</button>
+      <button onclick="openMoreTool('layers')">3D / Layers</button>
     </div>
     <div id="insp-dom-view" class="insp-body">
       <div class="insp-pane">
@@ -947,6 +1009,9 @@
     </div>
     <div id="insp-console-view" class="insp-body" style="display:none">
       <div class="console-wrap">
+        <div style="display:flex;gap:6px;padding:4px 8px;border-bottom:1px solid var(--border)">
+          <button class="pill-btn" onclick="send({cmd:'inspector_run',js:'window.__mdfInspector.clearLogs()'})">Clear</button>
+        </div>
         <div id="insp-logs" class="console-logs"></div>
         <div class="console-input-row">
           <span style="color:var(--accent)">&gt;</span>
@@ -954,12 +1019,21 @@
         </div>
       </div>
     </div>
+    <div id="insp-sources-view" class="insp-body" style="display:none"><div id="insp-sources" class="insp-pane"></div></div>
     <div id="insp-network-view" class="insp-body" style="display:none">
-      <div id="insp-net" class="insp-pane"></div>
+      <div class="console-wrap">
+        <div style="display:flex;gap:6px;padding:4px 8px;border-bottom:1px solid var(--border)">
+          <button class="pill-btn" onclick="send({cmd:'inspector_run',js:'window.__mdfInspector.clearNet()'})">Clear</button>
+        </div>
+        <div id="insp-net" class="insp-pane"></div>
+      </div>
     </div>
-    <div id="insp-storage-view" class="insp-body" style="display:none">
-      <div id="insp-stor" class="insp-pane"></div>
-    </div>
+    <div id="insp-perf-view" class="insp-body" style="display:none"><div id="insp-perf" class="insp-pane"></div></div>
+    <div id="insp-memory-view" class="insp-body" style="display:none"><div id="insp-memory" class="insp-pane"></div></div>
+    <div id="insp-storage-view" class="insp-body" style="display:none"><div id="insp-stor" class="insp-pane"></div></div>
+    <div id="insp-security-view" class="insp-body" style="display:none"><div id="insp-security" class="insp-pane"></div></div>
+    <div id="insp-audit-view" class="insp-body" style="display:none"><div id="insp-audit" class="insp-pane"></div></div>
+    <div id="insp-extra-view" class="insp-body" style="display:none"><div id="insp-extra" class="insp-pane"></div></div>
   </section>
 
 <script>
@@ -1157,12 +1231,34 @@
     });
   })();
 
+  let moreTool = 'issues';
+
+  function toggleInspMore(e) {
+    e.stopPropagation();
+    const m = document.getElementById('insp-more-menu');
+    if (m) m.hidden = !m.hidden;
+  }
+
+  function openMoreTool(tool) {
+    moreTool = tool;
+    document.getElementById('insp-more-menu').hidden = true;
+    switchInspTab('extra');
+    renderInspExtra();
+  }
+
+  document.addEventListener('click', (e) => {
+    const m = document.getElementById('insp-more-menu');
+    if (m && !m.hidden && !e.target.closest('#insp-more-menu') && !e.target.closest('#it-more')) m.hidden = true;
+  });
+
   function switchInspTab(tab) {
     inspTab = tab;
-    for (const id of ['dom', 'console', 'network', 'storage']) {
+    const mainTabs = ['dom', 'console', 'sources', 'network', 'perf', 'memory', 'storage', 'security', 'audit'];
+    for (const id of mainTabs) {
       document.getElementById('it-' + id).classList.toggle('active', tab === id);
       document.getElementById('insp-' + id + '-view').style.display = tab === id ? 'flex' : 'none';
     }
+    document.getElementById('insp-extra-view').style.display = tab === 'extra' ? 'flex' : 'none';
   }
 
   window.onInspectorData = function(data) {
@@ -1172,8 +1268,14 @@
     renderInspTree();
     renderInspStyles();
     renderInspLogs();
+    renderInspSources();
     renderInspNetwork();
+    renderInspPerf();
+    renderInspMemory();
     renderInspStorage();
+    renderInspSecurity();
+    renderInspAudit();
+    renderInspExtra();
   };
 
   function renderInspTree() {
@@ -1212,6 +1314,13 @@
     const path = inspData.selectedPath || [];
     const fq = (document.getElementById('insp-filter-styles')?.value || '').trim().toLowerCase();
     let html = `<div style="margin-bottom:6px;font-weight:600;color:var(--accent)">&lt;${esc(st.tag || '')}&gt; ${st.id ? '#' + esc(st.id) : ''}</div>`;
+    if (st.box && !fq) {
+      const b = st.box;
+      html += `<div class="box-model">margin: ${esc(b.mt)} ${esc(b.mr)} ${esc(b.mb)} ${esc(b.ml)}
+        <div class="box-pad">padding: ${esc(b.pt)} ${esc(b.pr)} ${esc(b.pb)} ${esc(b.pl)}
+          <div class="box-core">${b.w} × ${b.h}</div>
+        </div></div>`;
+    }
     for (const [prop, val] of Object.entries(st.computed || {})) {
       if (fq && !prop.toLowerCase().includes(fq) && !String(val).toLowerCase().includes(fq)) continue;
       html += `<div class="style-row">
@@ -1255,6 +1364,106 @@
     };
     box.innerHTML = fmt('localStorage', s.local) + fmt('sessionStorage', s.session) +
       `<div style="margin:6px 0 4px;font-weight:600;color:var(--accent)">Cookies</div><div style="color:var(--dim);word-break:break-all">${esc(s.cookie || '(none)')}</div>`;
+  }
+
+  function renderInspSources() {
+    const box = document.getElementById('insp-sources');
+    if (!box || !inspData || !inspData.sources) return;
+    const s = inspData.sources;
+    let html = `<div style="font-weight:600;color:var(--accent);margin-bottom:6px">Inline Stylesheets (${s.styles.length}) — Editable</div>`;
+    html += s.styles.map(st => `<div style="margin-bottom:10px">
+      <div style="color:var(--dim);margin-bottom:3px">&lt;style&gt; #${st.index} (${st.len} chars)</div>
+      <textarea style="width:100%;height:70px;background:var(--field);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:6px;font-family:inherit;font-size:11.5px;user-select:text" onchange="send({cmd:'inspector_run',js:'window.__mdfInspector.updateInlineStyle(${st.index},'+JSON.stringify(this.value)+')'})">${esc(st.text)}</textarea>
+    </div>`).join('');
+    html += `<div style="font-weight:600;color:var(--accent);margin:8px 0 6px">Scripts (${s.scripts.length})</div>`;
+    html += s.scripts.map(sc => `<div class="style-row"><span class="style-prop">#${sc.index}</span><span class="net-url">${esc(sc.src)}</span></div>`).join('');
+    box.innerHTML = html;
+  }
+
+  function renderInspPerf() {
+    const box = document.getElementById('insp-perf');
+    if (!box || !inspData || !inspData.perf) return;
+    const p = inspData.perf;
+    box.innerHTML = `<div class="kpi-grid">
+      <div class="kpi-card"><div>DOMContentLoaded</div><div class="kpi-val">${p.dcl} ms</div></div>
+      <div class="kpi-card"><div>Page Load</div><div class="kpi-val">${p.load} ms</div></div>
+      <div class="kpi-card"><div>First Contentful Paint</div><div class="kpi-val">${p.fcp} ms</div></div>
+      <div class="kpi-card"><div>Total DOM Nodes</div><div class="kpi-val">${p.domNodes}</div></div>
+    </div>`;
+  }
+
+  function renderInspMemory() {
+    const box = document.getElementById('insp-memory');
+    if (!box || !inspData || !inspData.perf) return;
+    const m = inspData.perf.mem;
+    box.innerHTML = m ? `<div class="kpi-grid">
+      <div class="kpi-card"><div>JS Heap Used</div><div class="kpi-val">${m.usedMB} MB</div></div>
+      <div class="kpi-card"><div>JS Heap Total</div><div class="kpi-val">${m.totalMB} MB</div></div>
+      <div class="kpi-card"><div>JS Heap Limit</div><div class="kpi-val">${m.limitMB} MB</div></div>
+    </div>` : '<div style="color:var(--dim)">Heap metrics unavailable in this WebView2 context.</div>';
+  }
+
+  function renderInspSecurity() {
+    const box = document.getElementById('insp-security');
+    if (!box || !inspData || !inspData.audit) return;
+    const a = inspData.audit;
+    box.innerHTML = `<div class="kpi-grid">
+      <div class="kpi-card"><div>Connection</div><div class="kpi-val" style="color:${a.isHttps?'#30d158':'#ff6961'}">${a.isHttps?'HTTPS Secure':'Not Secure'}</div></div>
+      <div class="kpi-card"><div>Origin</div><div style="margin-top:4px;word-break:break-all">${esc(a.origin)}</div></div>
+      <div class="kpi-card"><div>CSP Meta</div><div class="kpi-val">${a.hasCsp?'Present':'None'}</div></div>
+    </div>`;
+  }
+
+  function renderInspAudit() {
+    const box = document.getElementById('insp-audit');
+    if (!box || !inspData || !inspData.audit) return;
+    const a = inspData.audit;
+    box.innerHTML = `<div class="kpi-grid"><div class="kpi-card"><div>MDF Audit Score</div><div class="kpi-val">${a.score} / 100</div></div></div>` +
+      (a.issues.map(i => `<div class="console-row ${esc(i.sev)}">[${esc(i.sev.toUpperCase())}] ${esc(i.msg)}</div>`).join('') || '<div style="color:#30d158">All checks passed!</div>');
+  }
+
+  function renderInspExtra() {
+    const box = document.getElementById('insp-extra');
+    if (!box || !inspData) return;
+    const ex = inspData.extras || {};
+    const a = inspData.audit || { issues: [], headings: [] };
+    if (moreTool === 'issues') {
+      box.innerHTML = (a.issues || []).map(i => `<div class="console-row ${esc(i.sev)}">[${esc(i.sev.toUpperCase())}] ${esc(i.msg)}</div>`).join('') || '<div style="color:#30d158">No issues detected.</div>';
+    } else if (moreTool === 'accessibility') {
+      box.innerHTML = `<div style="font-weight:600;color:var(--accent);margin-bottom:6px">Heading Hierarchy</div>` +
+        (a.headings || []).map(h => `<div class="style-row"><span class="style-prop">&lt;${esc(h.tag)}&gt;</span><span>${esc(h.text)}</span></div>`).join('');
+    } else if (moreTool === 'rendering') {
+      box.innerHTML = `<div style="display:flex;gap:8px;flex-wrap:wrap">
+        <label><input type="checkbox" onchange="send({cmd:'inspector_run',js:'window.__mdfInspector.setRender(\"outlines\",'+this.checked+')'})"> Show Layout Outlines</label>
+        <label><input type="checkbox" onchange="send({cmd:'inspector_run',js:'window.__mdfInspector.setRender(\"grayscale\",'+this.checked+')'})"> Grayscale Simulation</label>
+        <label><input type="checkbox" onchange="send({cmd:'inspector_run',js:'window.__mdfInspector.setRender(\"dark\",'+this.checked+')'})"> Force Dark Invert</label>
+      </div>`;
+    } else if (moreTool === 'animations') {
+      box.innerHTML = (ex.anims || []).map(an => `<div class="style-row"><span class="style-prop">${esc(an.name)}</span><span>${esc(an.state)}</span></div>`).join('') || '<div style="color:var(--dim)">No active CSS animations.</div>';
+    } else if (moreTool === 'media') {
+      box.innerHTML = (ex.media || []).map(m => `<div class="style-row"><span class="style-prop">&lt;${esc(m.tag)}&gt; ${esc(m.size)}</span><span class="net-url">${esc(m.src)}</span></div>`).join('') || '<div style="color:var(--dim)">No media elements found.</div>';
+    } else if (moreTool === 'sensors') {
+      box.innerHTML = `<div style="color:var(--accent);font-weight:600;margin-bottom:6px">Browser &amp; Sensors</div>
+        <div class="style-row"><span class="style-prop">User-Agent</span><span style="color:var(--dim)">${esc(inspData.ua || '')}</span></div>
+        <div class="style-row"><span class="style-prop">Timezone</span><span>${Intl.DateTimeFormat().resolvedOptions().timeZone}</span></div>`;
+    } else if (moreTool === 'search') {
+      const hits = (inspData.searchResults || []).map(h => `<div class="console-row">${esc(h)}</div>`).join('');
+      box.innerHTML = `<input class="insp-filter" placeholder="Search DOM / HTML across page and press Enter..." onkeydown="if(event.key==='Enter')send({cmd:'inspector_run',js:'window.__mdfInspector.searchAll('+JSON.stringify(this.value)+')'})">${hits}`;
+    } else if (moreTool === 'changes') {
+      box.innerHTML = (inspData.changes || []).map(c => `<div class="console-row">${esc(c)}</div>`).join('') || '<div style="color:var(--dim)">No live edits recorded in this session yet.</div>';
+    } else if (moreTool === 'coverage') {
+      const cov = ex.coverage || { totalRules: 0, matchedRules: 0 };
+      const pct = cov.totalRules ? Math.round((cov.matchedRules / cov.totalRules) * 100) : 0;
+      box.innerHTML = `<div class="kpi-grid"><div class="kpi-card"><div>CSS Rules Used</div><div class="kpi-val">${cov.matchedRules} / ${cov.totalRules} (${pct}%)</div></div></div>`;
+    } else if (moreTool === 'netcond') {
+      const nc = inspData.netCond || { offline: false, slowMs: 0 };
+      box.innerHTML = `<div style="display:flex;gap:12px;align-items:center">
+        <label><input type="checkbox" ${nc.offline?'checked':''} onchange="send({cmd:'inspector_run',js:'window.__mdfInspector.setNetCond('+this.checked+',${nc.slowMs})'})"> Offline (fetch)</label>
+        <label>Delay (ms): <input type="number" value="${nc.slowMs}" style="width:70px;background:var(--field);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:2px 6px" onchange="send({cmd:'inspector_run',js:'window.__mdfInspector.setNetCond(${nc.offline},'+Number(this.value)+')'})"></label>
+      </div>`;
+    } else if (moreTool === 'layers') {
+      box.innerHTML = (ex.layers || []).map(l => `<div class="style-row"><span class="style-prop">${esc(l.tag)}</span><span>z-index: ${esc(l.z)} (${esc(l.pos)})</span></div>`).join('') || '<div style="color:var(--dim)">No elevated z-index layers found.</div>';
+    }
   }
 
   document.addEventListener('contextmenu', showContextMenu);

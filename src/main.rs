@@ -287,6 +287,7 @@ enum IpcCmd {
     OpenNativeDevtools,
     SetInspectorHeight { height: f64 },
     InspectStartPicker,
+    InspectorRun { js: String },
 }
 
 struct Tab {
@@ -1651,6 +1652,11 @@ fn main() {
                     IpcCmd::InspectStartPicker => {
                         if let Some(wv) = tabs.get(&active_id).and_then(|tab| tab.webview.as_ref()) {
                             let _ = wv.evaluate_script("if(window.__mdfInspector)window.__mdfInspector.startPicker();");
+                        }
+                    }
+                    IpcCmd::InspectorRun { js } => {
+                        if let Some(wv) = tabs.get(&active_id).and_then(|tab| tab.webview.as_ref()) {
+                            let _ = wv.evaluate_script(&format!("if(window.__mdfInspector){{ {js} }}"));
                         }
                     }
                 }
