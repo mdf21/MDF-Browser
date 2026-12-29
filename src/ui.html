@@ -829,6 +829,19 @@
     if (window.ipc) window.ipc.postMessage(JSON.stringify(payload));
   }
 
+  function openTile(url) {
+    if (!url) return;
+    send({ cmd: 'navigate', url });
+  }
+
+  function focusHomeSearch() {
+    const input = document.getElementById('home-search');
+    if (input) {
+      input.focus();
+      input.select();
+    }
+  }
+
   function engineSearchUrl(engine, query) {
     const encoded = encodeURIComponent(query);
     switch (engine) {
@@ -1458,7 +1471,7 @@
       const time = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
       const tiles = state.bookmarks.slice(0, 12).map(b => {
         const ch = (b.title || b.url || 'W').trim().charAt(0).toUpperCase();
-        return `<div class="tile" onclick="send({cmd:'navigate', url:${JSON.stringify(b.url)}})">
+        return `<div class="tile" onclick="openTile(${JSON.stringify(b.url).replace(/'/g, '&#39;')})">
           <div class="tile-icon">${esc(ch)}</div>
           <div class="tile-title">${esc(b.title)}</div>
         </div>`;
@@ -1479,10 +1492,10 @@
         ${state.settings.home_shortcuts ? `<div class="tiles">${tiles}</div>` : ''}
         ${state.settings.web_search ? `
           <div class="section-title">Search</div>
-          <div class="tile"><div class="tile-icon">S</div><div class="tile-title">Search the web</div></div>` : ''}
+          <div class="tile" onclick="focusHomeSearch()"><div class="tile-icon">S</div><div class="tile-title">Search the web</div></div>` : ''}
         ${state.settings.recent_activity ? `
           <div class="section-title">Recent activity</div>
-          <div class="tiles">${state.history.slice(0,6).map(h => `<div class="tile" onclick="send({cmd:'navigate',url:${JSON.stringify(h.url)}})"><div class="tile-icon">H</div><div class="tile-title">${esc(h.title || h.url)}</div></div>`).join('')}</div>` : ''}
+          <div class="tiles">${state.history.slice(0,6).map(h => `<div class="tile" onclick="openTile(${JSON.stringify(h.url).replace(/'/g, '&#39;')})"><div class="tile-icon">H</div><div class="tile-title">${esc(h.title || h.url)}</div></div>`).join('')}</div>` : ''}
         ${state.settings.stories ? `
           <div class="section-title">Stories</div>
           <p style="color:var(--dim)">Stories are managed by your selected news source.</p>` : ''}
