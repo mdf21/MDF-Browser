@@ -212,10 +212,7 @@
   .insp-tabs::-webkit-scrollbar { display: none; }
   .insp-more-menu {
     position: fixed;
-    right: 12px;
-    bottom: 248px;
     width: 210px;
-    max-height: 240px;
     overflow-y: auto;
     background: var(--panel);
     border: 1px solid var(--border);
@@ -278,6 +275,9 @@
   .insp-actions { display: flex; align-items: center; gap: 4px; }
   .insp-body { flex: 1; display: flex; min-height: 0; overflow: hidden; font-family: Consolas, "Cascadia Code", monospace; font-size: 12px; }
   .insp-pane { flex: 1; overflow: auto; padding: 8px; min-width: 0; user-select: text; }
+  .insp-pane-col { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 8px; }
+  .insp-pane-col + .insp-pane-col { border-left: 1px solid var(--border); max-width: 42%; }
+  .insp-scroll { flex: 1; overflow: auto; min-height: 0; user-select: text; }
   .insp-pane + .insp-pane { border-left: 1px solid var(--border); max-width: 40%; }
   .dom-node { padding: 2px 6px; border-radius: 4px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .dom-node:hover { background: var(--hover); }
@@ -998,13 +998,13 @@
       <button onclick="openMoreTool('layers')">3D / Layers</button>
     </div>
     <div id="insp-dom-view" class="insp-body">
-      <div class="insp-pane">
+      <div class="insp-pane-col">
         <input id="insp-search-html" class="insp-filter" type="text" placeholder="Search HTML..." oninput="renderInspTree()">
-        <div id="insp-tree"></div>
+        <div id="insp-tree" class="insp-scroll"></div>
       </div>
-      <div class="insp-pane">
+      <div class="insp-pane-col">
         <input id="insp-filter-styles" class="insp-filter" type="text" placeholder="Filter Styles..." oninput="renderInspStyles()">
-        <div id="insp-styles"></div>
+        <div id="insp-styles" class="insp-scroll"></div>
       </div>
     </div>
     <div id="insp-console-view" class="insp-body" style="display:none">
@@ -1215,7 +1215,8 @@
     });
     window.addEventListener('mousemove', (e) => {
       if (!dragging) return;
-      const h = Math.max(140, Math.min(window.innerHeight * 0.75, window.innerHeight - e.clientY));
+      const maxH = Math.max(160, (window.innerHeight - 82) * 0.65);
+      const h = Math.max(160, Math.min(maxH, window.innerHeight - e.clientY));
       panel.style.height = Math.round(h) + 'px';
       const now = Date.now();
       if (now - lastSend > 32) {
@@ -1236,7 +1237,17 @@
   function toggleInspMore(e) {
     e.stopPropagation();
     const m = document.getElementById('insp-more-menu');
-    if (m) m.hidden = !m.hidden;
+    const btn = document.getElementById('it-more');
+    if (!m || !btn) return;
+    if (!m.hidden) {
+      m.hidden = true;
+      return;
+    }
+    const r = btn.getBoundingClientRect();
+    m.style.top = Math.round(r.bottom + 4) + 'px';
+    m.style.left = Math.round(Math.min(r.left, window.innerWidth - 220)) + 'px';
+    m.style.maxHeight = Math.max(110, Math.round(window.innerHeight - r.bottom - 12)) + 'px';
+    m.hidden = false;
   }
 
   function openMoreTool(tool) {

@@ -1643,8 +1643,9 @@ fn main() {
                         }
                     }
                     IpcCmd::SetInspectorHeight { height } => {
-                        let max_h = (window.inner_size().to_logical::<f64>(window.scale_factor()).height - TOP_CHROME_H) * 0.75;
-                        inspector_height = height.clamp(140.0, max_h.max(160.0));
+                        let win_h = window.inner_size().to_logical::<f64>(window.scale_factor()).height;
+                        let max_h = ((win_h - TOP_CHROME_H) * 0.65).max(160.0);
+                        inspector_height = height.clamp(160.0, max_h);
                         let _ = ui_webview.evaluate_script(&format!(
                             "if(window.setInspectorHeight)window.setInspectorHeight({inspector_height});"
                         ));
