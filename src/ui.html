@@ -249,6 +249,11 @@
   .kpi-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin-bottom: 10px; }
   .kpi-card { background: var(--field); border: 1px solid var(--border); border-radius: 8px; padding: 10px; }
   .kpi-val { font-size: 18px; font-weight: 600; color: var(--accent); margin-top: 2px; }
+  .tech-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 14px; }
+  .tech-cat { font-size: 11.5px; color: var(--dim); font-weight: 600; margin-bottom: 6px; }
+  .tech-item { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
+  .tech-ico { width: 20px; height: 20px; border-radius: 5px; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; color: #111; flex-shrink: 0; }
+  .tech-conf { margin-left: auto; font-size: 10.5px; color: var(--dim); border: 1px solid var(--border); border-radius: 5px; padding: 1px 5px; }
   .insp-head {
     height: 34px;
     background: var(--tabbar);
@@ -988,6 +993,7 @@
         <button id="it-storage" class="insp-tab" onclick="switchInspTab('storage')">Application</button>
         <button id="it-security" class="insp-tab" onclick="switchInspTab('security')">Security</button>
         <button id="it-audit" class="insp-tab" onclick="switchInspTab('audit')">Audit</button>
+        <button id="it-tech" class="insp-tab" onclick="switchInspTab('tech')">Tech Stack</button>
         <button id="it-more" class="insp-tab" title="More Tools" onclick="toggleInspMore(event)">+</button>
       </div>
       <div class="insp-actions">
@@ -1061,6 +1067,7 @@
     <div id="insp-storage-view" class="insp-body" style="display:none"><div id="insp-stor" class="insp-pane"></div></div>
     <div id="insp-security-view" class="insp-body" style="display:none"><div id="insp-security" class="insp-pane"></div></div>
     <div id="insp-audit-view" class="insp-body" style="display:none"><div id="insp-audit" class="insp-pane"></div></div>
+    <div id="insp-tech-view" class="insp-body" style="display:none"><div id="insp-tech" class="insp-pane"></div></div>
     <div id="insp-extra-view" class="insp-body" style="display:none"><div id="insp-extra" class="insp-pane"></div></div>
   </section>
 
@@ -1337,7 +1344,7 @@
 
   function switchInspTab(tab) {
     inspTab = tab;
-    const mainTabs = ['dom', 'console', 'debugger', 'sources', 'network', 'perf', 'memory', 'storage', 'security', 'audit'];
+    const mainTabs = ['dom', 'console', 'debugger', 'sources', 'network', 'perf', 'memory', 'storage', 'security', 'audit', 'tech'];
     for (const id of mainTabs) {
       document.getElementById('it-' + id).classList.toggle('active', tab === id);
       document.getElementById('insp-' + id + '-view').style.display = tab === id ? 'flex' : 'none';
@@ -1360,6 +1367,7 @@
     renderInspStorage();
     renderInspSecurity();
     renderInspAudit();
+    renderInspTech();
     renderInspExtra();
   };
 
@@ -1578,6 +1586,40 @@
     const a = inspData.audit;
     box.innerHTML = `<div class="kpi-grid"><div class="kpi-card"><div>MDF Audit Score</div><div class="kpi-val">${a.score} / 100</div></div></div>` +
       (a.issues.map(i => `<div class="console-row ${esc(i.sev)}">[${esc(i.sev.toUpperCase())}] ${esc(i.msg)}</div>`).join('') || '<div style="color:#30d158">All checks passed!</div>');
+  }
+
+  function renderInspTech() {
+    const box = document.getElementById('insp-tech');
+    if (!box || !inspData) return;
+    const list = inspData.techStack || [];
+    const groups = {};
+    for (const item of list) {
+      (groups[item.cat] = groups[item.cat] || []).push(item);
+    }
+    let html = `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+      <span style="font-weight:600;color:var(--accent)">Detected Technologies (${list.length})</span>
+      <button class="pill-btn" onclick="navigator.clipboard?.writeText(JSON.stringify(inspData.techStack||[],null,2))">Export JSON</button>
+    </div>`;
+    if (!list.length) {
+      box.innerHTML = html + '<div style="color:var(--dim)">No known frameworks or libraries detected on this page.</div>';
+      return;
+    }
+    html += '<div class="tech-grid">';
+    for (const [cat, items] of Object.entries(groups)) {
+      html += `<div><div class="tech-cat">${esc(cat)}</div>`;
+      for (const it of items) {
+        const ch = esc(it.name.charAt(0).toUpperCase());
+        const ver = it.ver ? ` <span style="color:var(--dim)">${esc(it.ver)}</span>` : '';
+        html += `<div class="tech-item">
+          <span class="tech-ico" style="background:${esc(it.color)}">${ch}</span>
+          <span>${esc(it.name)}${ver}</span>
+          <span class="tech-conf">${it.conf}% sure</span>
+        </div>`;
+      }
+      html += '</div>';
+    }
+    html += '</div>';
+    box.innerHTML = html;
   }
 
   function renderInspExtra() {

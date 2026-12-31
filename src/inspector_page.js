@@ -320,6 +320,75 @@
     return { media, anims, layers, coverage: { totalRules, matchedRules } };
   }
 
+  function detectTechnologies() {
+    const found = [];
+    const add = (cat, name, ver, conf, color) => {
+      if (!found.some(x => x.name === name && x.cat === cat)) {
+        found.push({ cat, name, ver: ver || "", conf: conf || 95, color: color || "#0a84ff" });
+      }
+    };
+    const html = document.documentElement?.outerHTML?.slice(0, 40000) || "";
+    const srcs = Array.from(document.querySelectorAll("script[src],link[href]")).map(e => (e.src || e.href || "").toLowerCase());
+    const hasSrc = (re) => srcs.some(s => re.test(s));
+    const gen = document.querySelector('meta[name="generator"]')?.content || "";
+
+    // JavaScript Frameworks & Libraries
+    if (window.React || window.__REACT_DEVTOOLS_GLOBAL_HOOK__ || document.querySelector("[data-reactroot]")) {
+      add("JavaScript frameworks", "React", window.React?.version, 99, "#61dafb");
+    }
+    if (window.__NEXT_DATA__ || hasSrc(/_next\/static/)) add("Web frameworks", "Next.js", "", 99, "#ffffff");
+    if (window.Vue || window.__VUE__ || document.querySelector("[data-v-]")) add("JavaScript frameworks", "Vue.js", window.Vue?.version, 99, "#42b883");
+    if (window.__NUXT__ || hasSrc(/\/_nuxt\//)) add("Web frameworks", "Nuxt.js", "", 99, "#00dc82");
+    if (window.angular || document.querySelector("[ng-version]")) {
+      add("JavaScript frameworks", "Angular", document.querySelector("[ng-version]")?.getAttribute("ng-version"), 99, "#dd0031");
+    }
+    if (window.Alpine || document.querySelector("[x-data]")) add("JavaScript frameworks", "Alpine.js", "", 95, "#77c1d2");
+    if (window.htmx || document.querySelector("[hx-get],[hx-post]")) add("JavaScript libraries", "htmx", "", 95, "#3d72d7");
+    if (window.jQuery || window.$?.fn?.jquery) add("JavaScript libraries", "jQuery", window.jQuery?.fn?.jquery || window.$?.fn?.jquery, 100, "#0769ad");
+    if (window.gsap) add("JavaScript frameworks", "GSAP", window.gsap?.version, 99, "#88ce02");
+    if (window.Swiper) add("JavaScript libraries", "Swiper", "", 95, "#0080ff");
+    if (window.Chart) add("JavaScript libraries", "Chart.js", "", 95, "#ff6384");
+    if (window.litHtmlVersions) add("JavaScript libraries", "lit-html", Object.keys(window.litHtmlVersions)[0], 99, "#324fff");
+    if (window.__core_js_shared__ || window["__core-js_shared__"]) {
+      const v = window["__core-js_shared__"]?.versions?.[0]?.version;
+      add("JavaScript libraries", "core-js", v, 99, "#e5a00d");
+    }
+
+    // UI Frameworks & Fonts
+    if (hasSrc(/tailwind/) || /\b(flex|grid|px-\d|py-\d|bg-\w+-\d00|text-\w+-\d00)\b/.test(html)) {
+      add("UI frameworks", "Tailwind CSS", "", 85, "#38bdf8");
+    }
+    if (hasSrc(/bootstrap/) || (document.querySelector(".container,.row") && document.querySelector(".btn,.navbar"))) {
+      add("UI frameworks", "Bootstrap", "", 90, "#7952b3");
+    }
+    if (hasSrc(/font-?awesome|fontawesome/)) add("Font scripts", "Font Awesome", "", 99, "#528dd7");
+    if (hasSrc(/fonts\.googleapis\.com/)) add("Font scripts", "Google Fonts", "", 100, "#4285f4");
+
+    // CMS & Platforms
+    if (/wordpress/i.test(gen) || hasSrc(/wp-content|wp-includes/)) add("CMS", "WordPress", gen.match(/WordPress\s+([\d.]+)/i)?.[1], 99, "#21759b");
+    if (/blogger/i.test(gen) || /blogspot\.com|blogger\.com/i.test(location.host) || hasSrc(/blogger\.com/)) add("CMS", "Blogger", "", 99, "#ff5722");
+    if (/shopify/i.test(html) || window.Shopify) add("Ecommerce", "Shopify", "", 99, "#95bf47");
+    if (/wix\.com/i.test(html)) add("CMS", "Wix", "", 95, "#faad4d");
+
+    // Analytics, PaaS, Security, Performance, Misc
+    if (window.gtag || window.ga || hasSrc(/googletagmanager\.com|google-analytics\.com/)) add("Analytics", "Google Analytics", "", 99, "#e37400");
+    if (window.DD_RUM || hasSrc(/datadoghq/)) add("Analytics", "Datadog", "", 99, "#632ca6");
+    if (window.fbq || hasSrc(/connect\.facebook\.net/)) add("Analytics", "Facebook Pixel", "", 99, "#1877f2");
+    if (window.Sentry) add("Analytics", "Sentry", "", 99, "#362d59");
+    if (/github\.io$/i.test(location.host)) add("PaaS", "GitHub Pages", "", 100, "#f5f5f7");
+    if (/vercel\.app$/i.test(location.host)) add("PaaS", "Vercel", "", 99, "#ffffff");
+    if (/netlify\.app$/i.test(location.host)) add("PaaS", "Netlify", "", 99, "#00c7b7");
+    if (hasSrc(/cdnjs\.cloudflare\.com/) || /cloudflare/i.test(html)) add("CDN", "Cloudflare", "", 90, "#f38020");
+    if (window.Turbo) add("Performance", "Turbo", "", 95, "#00a8e8");
+    if (document.querySelector("[fetchpriority]")) add("Performance", "Priority Hints", "", 100, "#f59e0b");
+    if (document.querySelector('link[type="application/rss+xml"],link[type="application/atom+xml"]')) add("Miscellaneous", "RSS", "", 100, "#f26522");
+    if (document.querySelector('meta[property^="og:"]')) add("Miscellaneous", "Open Graph", "", 100, "#3b82f6");
+    if (document.querySelector('script[type="application/ld+json"]')) add("SEO", "JSON-LD", "", 99, "#10b981");
+    if ("serviceWorker" in navigator && navigator.serviceWorker.controller) add("Miscellaneous", "Service Worker", "", 100, "#8b5cf6");
+
+    return found;
+  }
+
   function highlight(el, persist) {
     if (!el || !el.getBoundingClientRect) return;
     const r = el.getBoundingClientRect();
@@ -360,6 +429,7 @@
       perf: collectPerf(),
       audit: collectAudit(),
       extras: collectMediaAndAnim(),
+      techStack: detectTechnologies(),
       changes,
       netCond: { offline: netOffline, slowMs: netSlowMs },
       ua: navigator.userAgent,
