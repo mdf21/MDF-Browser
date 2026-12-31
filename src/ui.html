@@ -1683,6 +1683,27 @@
     openTile(url);
   }
 
+  function techIcon(url) {
+    const u = (url || '').toLowerCase();
+    if (u.includes('github.com')) return 'GH';
+    if (u.includes('youtube.com') || u.includes('youtu.be')) return 'YT';
+    if (u.includes('google.com')) return 'G';
+    if (u.includes('wikipedia.org')) return 'W';
+    if (u.includes('stackoverflow.com')) return 'SO';
+    if (u.includes('reddit.com')) return 'R';
+    if (u.includes('twitter.com') || u.includes('x.com')) return 'X';
+    if (u.includes('facebook.com')) return 'F';
+    if (u.includes('amazon.com')) return 'A';
+    if (u.includes('microsoft.com')) return 'M';
+    if (u.includes('apple.com')) return 'A';
+    if (u.includes('netflix.com')) return 'N';
+    if (u.includes('instagram.com')) return 'IG';
+    if (u.includes('linkedin.com')) return 'IN';
+    if (u.includes('duckduckgo.com')) return 'DD';
+    if (u.includes('bing.com')) return 'B';
+    return null;
+  }
+
   function focusHomeSearch() {
     const input = document.getElementById('home-search');
     if (input) {
@@ -2263,7 +2284,10 @@
         const favicon = document.createElement('img');
         favicon.src = t.favicon;
         favicon.alt = '';
+        favicon.onerror = () => { favicon.src = ''; si.textContent = (t.title || 'W').trim().charAt(0).toUpperCase(); };
         si.appendChild(favicon);
+      } else {
+        si.textContent = (t.title || 'W').trim().charAt(0).toUpperCase();
       }
       const st = document.createElement('span');
       st.className = 'stab-title';
@@ -2319,7 +2343,7 @@
       const now = new Date();
       const time = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
       const tiles = state.bookmarks.slice(0, 12).map(b => {
-        const ch = (b.title || b.url || 'W').trim().charAt(0).toUpperCase();
+        const ch = techIcon(b.url) || (b.title || b.url || 'W').trim().charAt(0).toUpperCase();
         return `<div class="tile" role="button" tabindex="0" data-url="${esc(b.url)}" onclick="openTileUrl(this.dataset.url)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openTileUrl(this.dataset.url)}">
           <div class="tile-icon">${esc(ch)}</div>
           <div class="tile-title">${esc(b.title)}</div>
