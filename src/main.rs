@@ -190,6 +190,8 @@ enum PageCmd {
         shift: bool,
     },
     Favicon { url: String },
+    Context { raw: String },
+    OpenInTab { url: String },
     ZoomIn,
     ZoomOut,
 }
@@ -269,6 +271,8 @@ enum IpcCmd {
         shift: bool,
     },
     FindInPage { query: String, direction: i8 },
+    Context { raw: String },
+    OpenInTab { url: String },
     SavePage,
     SelectAll,
     TakeScreenshot,
@@ -668,6 +672,7 @@ fn build_tab_webview(
         .with_hotkeys_zoom(false)
         .with_initialization_script(PAGE_INIT_SCRIPT)
         .with_initialization_script(&accessibility_script)
+        .with_initialization_script(include_str!("context_menu.js"))
         .with_navigation_handler(move |url| {
             let _ = nav_proxy.send_event(UserEvent::Navigated { id, url });
             true
@@ -693,6 +698,12 @@ fn build_tab_webview(
                 }
                 PageCmd::Favicon { url } => {
                     let _ = page_proxy.send_event(UserEvent::FaviconChanged { id, url });
+                }
+                PageCmd::Context { raw } => {
+                    let _ = page_proxy.send_event(UserEvent::Ipc(raw));
+                }
+                PageCmd::OpenInTab { url } => {
+                    let _ = page_proxy.send_event(UserEvent::OpenInTab { url });
                 }
                 PageCmd::ZoomIn => {
                     let _ = page_proxy.send_event(UserEvent::Shortcut(Shortcut {
@@ -1444,6 +1455,76 @@ fn main() {
                             );
                             let _ = wv.evaluate_script(&script);
                         }
+                    }
+                    IpcCmd::Context { raw } => {
+                        // Parse the raw command and dispatch
+                        if let Ok(cmd) = serde_json::from_str::<IpcCmd>(&raw) {
+                            // Re-dispatch by matching
+                            match cmd {
+                                IpcCmd::SavePage => {
+                                    if let Some(wv) = tabs.get(&active_id).and_then(|tab| tab.webview.as_ref()) {
+                                        let script = r#"
+                                            (function() {
+                                                const html = "<!DOCTYPE html>\n" + document.documentElement.outerHTML;
+                                                const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+                                                const url = URL.createObjectURL(blob);
+                                                const a = document.createElement("a");
+                                                a.href = url;
+                                                a.download = document.title || "page.html";
+                                                document.body.appendChild(a);
+                                                a.click();
+                                                document.body.removeChild(a);
+                                                URL.revokeObjectURL(url);
+                                            })();
+                                        "#;
+                                        let _ = wv.evaluate_script(script);
+                                    }
+                                }
+                                IpcCmd::SelectAll => {
+                                    if let Some(wv) = tabs.get(&active_id).and_then(|tab| tab.webview.as_ref()) {
+                                        let _ = wv.evaluate_script("window.getSelection().selectAllChildren(document.body);");
+                                    }
+                                }
+                                IpcCmd::ViewPageSource => {
+                                    if let Some(wv) = tabs.get(&active_id).and_then(|tab| tab.webview.as_ref()) {
+                                        let _ = wv.evaluate_script("window.open('view-source:' + location.href, '_blank');");
+                                    }
+                                }
+                                IpcCmd::InspectElement => {
+                                    if let Some(wv) = tabs.get(&active_id).and_then(|tab| tab.webview.as_ref()) {
+                                        let _ = wv.evaluate_script("if(window.__mdfInspector) window.__mdfInspector.startPicker();");
+                                    }
+                                }
+                                IpcCmd::AskAi { text } => {
+                                    let encoded = text.replace(' ', "+").replace('\n', "%0A");
+                                    let url = format!("https://www.google.com/search?q={}", encoded);
+                                    let id = next_id;
+                                    next_id += 1;
+                                    let zoom = tabs.get(&active_id).map(|tab| tab.zoom).unwrap_or(data.settings.default_zoom);
+                                    let webview = build_tab_webview(&window, proxy.clone(), id, &url, incognito, zoom, &data.settings).ok();
+                                    tabs.insert(id, Tab { id, title: "Ask AI".into(), url: url.clone(), webview, loading: true, favicon: String::new(), zoom });
+                                    tab_order.push(id);
+                                    active_id = id;
+                                    layout(&window, &ui_webview, &tabs, active_id, data.settings.sidebar_open);
+                                    sync_ui(&ui_webview, &tabs, &tab_order, active_id, &data, incognito);
+                                }
+                                IpcCmd::ToggleResponsive => {
+                                    let _ = ui_webview.evaluate_script("if(window.setResponsive) window.setResponsive(390, 844);");
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                    IpcCmd::OpenInTab { url } => {
+                        let id = next_id;
+                        next_id += 1;
+                        let zoom = tabs.get(&active_id).map(|tab| tab.zoom).unwrap_or(data.settings.default_zoom);
+                        let webview = build_tab_webview(&window, proxy.clone(), id, &url, incognito, zoom, &data.settings).ok();
+                        tabs.insert(id, Tab { id, title: "New Tab".into(), url: url.clone(), webview, loading: true, favicon: String::new(), zoom });
+                        tab_order.push(id);
+                        active_id = id;
+                        layout(&window, &ui_webview, &tabs, active_id, data.settings.sidebar_open);
+                        sync_ui(&ui_webview, &tabs, &tab_order, active_id, &data, incognito);
                     }
                     IpcCmd::SavePage => {
                         if let Some(wv) = tabs.get(&active_id).and_then(|tab| tab.webview.as_ref()) {
