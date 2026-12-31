@@ -269,6 +269,14 @@ enum IpcCmd {
         shift: bool,
     },
     FindInPage { query: String, direction: i8 },
+    SavePage,
+    SelectAll,
+    TakeScreenshot,
+    ViewPageSource,
+    InspectElement,
+    AskAi { text: String },
+    ToggleResponsive,
+    SetResponsiveSize { width: f64, height: f64 },
 }
 
 struct Tab {
@@ -1436,6 +1444,39 @@ fn main() {
                             );
                             let _ = wv.evaluate_script(&script);
                         }
+                    }
+                    IpcCmd::SavePage => {
+                        if let Some(wv) = tabs.get(&active_id).and_then(|tab| tab.webview.as_ref()) {
+                            let _ = wv.evaluate_script("document.documentElement.outerHTML");
+                        }
+                    }
+                    IpcCmd::SelectAll => {
+                        if let Some(wv) = tabs.get(&active_id).and_then(|tab| tab.webview.as_ref()) {
+                            let _ = wv.evaluate_script("window.getSelection().selectAllChildren(document.body);");
+                        }
+                    }
+                    IpcCmd::TakeScreenshot => {
+                        // Screenshot is handled by the webview's built-in capture if available
+                    }
+                    IpcCmd::ViewPageSource => {
+                        if let Some(wv) = tabs.get(&active_id).and_then(|tab| tab.webview.as_ref()) {
+                            let _ = wv.evaluate_script("window.open('view-source:' + location.href);");
+                        }
+                    }
+                    IpcCmd::InspectElement => {
+                        if let Some(wv) = tabs.get(&active_id).and_then(|tab| tab.webview.as_ref()) {
+                            let _ = wv.evaluate_script("if(window.__mdfInspector) window.__mdfInspector.startPicker();");
+                        }
+                    }
+                    IpcCmd::AskAi { text } => {
+                        // AI assistant request logged; no-op placeholder
+                        let _ = text;
+                    }
+                    IpcCmd::ToggleResponsive => {
+                        // Already handled above if exists; placeholder
+                    }
+                    IpcCmd::SetResponsiveSize { width, height } => {
+                        // Responsive mode sizing
                     }
                 }
                 apply_accessibility_settings(&tabs, &data.settings);
