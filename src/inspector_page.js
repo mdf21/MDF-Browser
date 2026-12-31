@@ -346,7 +346,8 @@
     if (window.htmx || document.querySelector("[hx-get],[hx-post]")) add("JavaScript libraries", "htmx", "", 95, "#3d72d7");
     if (window.jQuery || window.$?.fn?.jquery) add("JavaScript libraries", "jQuery", window.jQuery?.fn?.jquery || window.$?.fn?.jquery, 100, "#0769ad");
     if (window.gsap) add("JavaScript frameworks", "GSAP", window.gsap?.version, 99, "#88ce02");
-    if (window.Swiper) add("JavaScript libraries", "Swiper", "", 95, "#0080ff");
+    if (window.Swiper || hasSrc(/swiper/)) add("JavaScript libraries", "Swiper", "", 95, "#0080ff");
+    if (window.Typed || hasSrc(/typed(\.min)?\.js/)) add("JavaScript libraries", "typed.js", "", 95, "#9ca3af");
     if (window.Chart) add("JavaScript libraries", "Chart.js", "", 95, "#ff6384");
     if (window.litHtmlVersions) add("JavaScript libraries", "lit-html", Object.keys(window.litHtmlVersions)[0], 99, "#324fff");
     if (window.__core_js_shared__ || window["__core-js_shared__"]) {
@@ -366,11 +367,11 @@
 
     // CMS & Platforms
     if (/wordpress/i.test(gen) || hasSrc(/wp-content|wp-includes/)) add("CMS", "WordPress", gen.match(/WordPress\s+([\d.]+)/i)?.[1], 99, "#21759b");
-    if (/blogger/i.test(gen) || /blogspot\.com|blogger\.com/i.test(location.host) || hasSrc(/blogger\.com/)) add("CMS", "Blogger", "", 99, "#ff5722");
+    if (/blogger/i.test(gen) || /blogspot\.com|blogger\.com/i.test(location.host) || hasSrc(/blogger\.com/)) add("Blogs", "Blogger", "", 99, "#ff5722");
     if (/shopify/i.test(html) || window.Shopify) add("Ecommerce", "Shopify", "", 99, "#95bf47");
     if (/wix\.com/i.test(html)) add("CMS", "Wix", "", 95, "#faad4d");
 
-    // Analytics, PaaS, Security, Performance, Misc
+    // Analytics, PaaS, CDN, Maps, Performance, Misc
     if (window.gtag || window.ga || hasSrc(/googletagmanager\.com|google-analytics\.com/)) add("Analytics", "Google Analytics", "", 99, "#e37400");
     if (window.DD_RUM || hasSrc(/datadoghq/)) add("Analytics", "Datadog", "", 99, "#632ca6");
     if (window.fbq || hasSrc(/connect\.facebook\.net/)) add("Analytics", "Facebook Pixel", "", 99, "#1877f2");
@@ -378,7 +379,12 @@
     if (/github\.io$/i.test(location.host)) add("PaaS", "GitHub Pages", "", 100, "#f5f5f7");
     if (/vercel\.app$/i.test(location.host)) add("PaaS", "Vercel", "", 99, "#ffffff");
     if (/netlify\.app$/i.test(location.host)) add("PaaS", "Netlify", "", 99, "#00c7b7");
-    if (hasSrc(/cdnjs\.cloudflare\.com/) || /cloudflare/i.test(html)) add("CDN", "Cloudflare", "", 90, "#f38020");
+    if (hasSrc(/cdnjs\.cloudflare\.com/)) add("CDN", "cdnjs", "", 100, "#d9643a");
+    if (hasSrc(/ajax\.googleapis\.com/)) add("CDN", "Google Hosted Libraries", "", 100, "#4285f4");
+    if (/cloudflare/i.test(html)) add("CDN", "Cloudflare", "", 90, "#f38020");
+    if (window.google?.maps || hasSrc(/maps\.google|maps\.googleapis/) || document.querySelector('iframe[src*="google.com/maps"]')) {
+      add("Maps", "Google Maps", "", 100, "#34a853");
+    }
     if (window.Turbo) add("Performance", "Turbo", "", 95, "#00a8e8");
     if (document.querySelector("[fetchpriority]")) add("Performance", "Priority Hints", "", 100, "#f59e0b");
     if (document.querySelector('link[type="application/rss+xml"],link[type="application/atom+xml"]')) add("Miscellaneous", "RSS", "", 100, "#f26522");

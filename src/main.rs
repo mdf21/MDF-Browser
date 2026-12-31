@@ -37,7 +37,6 @@ enum UserEvent {
     DownloadStartedPrivate { path: std::path::PathBuf },
     DownloadCompletedPrivate { path: Option<std::path::PathBuf> },
     Shortcut(Shortcut),
-    InspectorData { payload: String },
 }
 
 fn cleanup_private_downloads(paths: &[std::path::PathBuf]) {
@@ -191,9 +190,6 @@ enum PageCmd {
     Favicon { url: String },
     ZoomIn,
     ZoomOut,
-    Context { raw: String },
-    OpenInTab { url: String },
-    InspectorData { payload: String },
 }
 
 #[derive(Deserialize)]
@@ -219,12 +215,6 @@ enum IpcCmd {
     IncognitoWindow,
     ClearBrowsingData,
     Print,
-    SavePage,
-    SelectAll,
-    TakeScreenshot,
-    AskAi { text: String },
-    ViewPageSource,
-    InspectElement,
     ZoomIn,
     ZoomOut,
     ZoomReset,
@@ -277,17 +267,6 @@ enum IpcCmd {
         shift: bool,
     },
     FindInPage { query: String, direction: i8 },
-    ToggleResponsive,
-    SetResponsiveSize { width: f64, height: f64 },
-    ToggleDockedInspector,
-    InspectRefresh,
-    InspectSelectNode { path: Vec<usize> },
-    InspectSetStyle { path: Vec<usize>, prop: String, value: String },
-    InspectEvalConsole { code: String },
-    OpenNativeDevtools,
-    SetInspectorHeight { height: f64 },
-    InspectStartPicker,
-    InspectorRun { js: String },
 }
 
 struct Tab {
@@ -601,7 +580,6 @@ fn base64_encode(bytes: &[u8]) -> String {
         for (index, byte) in chunk.iter().enumerate() {
             value |= (*byte as u32) << (16 - index * 8);
         }
-
         let bits = chunk.len() * 8;
         for index in 0..4 {
             let offset = index * 6;
@@ -619,30 +597,6 @@ fn base64_encode(bytes: &[u8]) -> String {
         }
     }
     output
-}
-
-fn percent_encode_component(input: &str) -> String {
-    let mut output = String::with_capacity(input.len());
-    for byte in input.bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9'
-            | b'-' | b'_' | b'.' | b'~' => output.push(byte as char),
-            b => {
-                output.push('%');
-                output.push(hex_digit(b >> 4));
-                output.push(hex_digit(b & 0x0f));
-            }
-        }
-    }
-    output
-}
-
-fn hex_digit(nibble: u8) -> char {
-    match nibble {
-        0..=9 => (b'0' + nibble) as char,
-        10..=15 => (b'a' + (nibble - 10)) as char,
-        _ => '0',
-    }
 }
 
 fn spawn_browser_window_with_page(incognito: bool, page: usize, homepage: &str) {
@@ -699,10 +653,7 @@ fn build_tab_webview(
         .with_url(target)
         .with_incognito(incognito)
         .with_hotkeys_zoom(false)
-        .with_devtools(true)
         .with_initialization_script(PAGE_INIT_SCRIPT)
-        .with_initialization_script(include_str!("context_menu.js"))
-        .with_initialization_script(include_str!("inspector_page.js"))
         .with_initialization_script(&accessibility_script)
         .with_navigation_handler(move |url| {
             let _ = nav_proxy.send_event(UserEvent::Navigated { id, url });
@@ -747,15 +698,6 @@ fn build_tab_webview(
                         alt: false,
                         shift: false,
                     }));
-                }
-                PageCmd::Context { raw } => {
-                    let _ = page_proxy.send_event(UserEvent::Ipc(raw));
-                }
-                PageCmd::OpenInTab { url } => {
-                    let _ = page_proxy.send_event(UserEvent::OpenInTab { url });
-                }
-                PageCmd::InspectorData { payload } => {
-                    let _ = page_proxy.send_event(UserEvent::InspectorData { payload });
                 }
             }
         })
@@ -843,7 +785,6 @@ fn main() {
     let ui_proxy = proxy.clone();
     let ui_webview = WebViewBuilder::new()
         .with_html(include_str!("ui.html"))
-        .with_devtools(true)
         .with_ipc_handler(move |req| {
             let _ = ui_proxy.send_event(UserEvent::Ipc(req.body().to_string()));
         })
@@ -878,9 +819,6 @@ fn main() {
     );
     tab_order.push(first_id);
     let mut active_id = first_id;
-    let mut responsive: Option<(f64, f64)> = None;
-    let mut inspector_open = false;
-    let mut inspector_height: f64 = 280.0;
 
     let sync_ui = |ui: &WebView,
                    tabs: &HashMap<u64, Tab>,
@@ -918,42 +856,16 @@ fn main() {
                   ui: &WebView,
                   tabs: &HashMap<u64, Tab>,
                   active_id: u64,
-                  sidebar_open: bool,
-                  responsive: Option<(f64, f64)>,
-                  inspector_open: bool,
-                  inspector_height: f64| {
+                  sidebar_open: bool| {
         let size = window.inner_size().to_logical::<f64>(window.scale_factor());
         let _ = ui.set_bounds(Rect {
             position: LogicalPosition::new(0.0, 0.0).into(),
             size: WrySize::new(size.width.max(1.0), size.height.max(1.0)).into(),
         });
         let sx = if sidebar_open { SIDEBAR_W } else { 0.0 };
-        let insp_h = if inspector_open {
-            inspector_height.clamp(160.0, ((size.height - TOP_CHROME_H) * 0.65).max(160.0))
-        } else {
-            0.0
-        };
-        let content_rect = if let Some((rw, rh)) = responsive {
-            let top = TOP_CHROME_H + 38.0;
-            let avail_w = (size.width - sx - 32.0).max(120.0);
-            let avail_h = (size.height - top - insp_h - 32.0).max(120.0);
-            let vw = rw.min(avail_w).max(120.0);
-            let vh = rh.min(avail_h).max(120.0);
-            let x = sx + ((size.width - sx - vw) / 2.0).max(0.0);
-            let y = top + ((size.height - top - insp_h - vh) / 2.0).max(0.0);
-            Rect {
-                position: LogicalPosition::new(x, y).into(),
-                size: WrySize::new(vw, vh).into(),
-            }
-        } else {
-            Rect {
-                position: LogicalPosition::new(sx, TOP_CHROME_H).into(),
-                size: WrySize::new(
-                    (size.width - sx).max(1.0),
-                    (size.height - TOP_CHROME_H - insp_h).max(1.0),
-                )
-                .into(),
-            }
+        let content_rect = Rect {
+            position: LogicalPosition::new(sx, TOP_CHROME_H).into(),
+            size: WrySize::new((size.width - sx).max(1.0), (size.height - TOP_CHROME_H).max(1.0)).into(),
         };
         for (id, tab) in tabs {
             if let Some(wv) = &tab.webview {
@@ -966,7 +878,7 @@ fn main() {
         }
     };
 
-    layout(&window, &ui_webview, &tabs, active_id, data.settings.sidebar_open, responsive, inspector_open, inspector_height);
+    layout(&window, &ui_webview, &tabs, active_id, data.settings.sidebar_open);
     sync_ui(&ui_webview, &tabs, &tab_order, active_id, &data, incognito);
 
     event_loop.run(move |event, _, control_flow| {
@@ -980,7 +892,7 @@ fn main() {
                 *control_flow = ControlFlow::Exit;
             }
             Event::WindowEvent { event: WindowEvent::Resized(_), .. } => {
-                layout(&window, &ui_webview, &tabs, active_id, data.settings.sidebar_open, responsive, inspector_open, inspector_height);
+                layout(&window, &ui_webview, &tabs, active_id, data.settings.sidebar_open);
             }
             Event::UserEvent(UserEvent::Navigated { id, url }) => {
                 if let Some(t) = tabs.get_mut(&id) {
@@ -1047,7 +959,7 @@ fn main() {
                 });
                 tab_order.push(id);
                 active_id = id;
-                layout(&window, &ui_webview, &tabs, active_id, data.settings.sidebar_open, responsive, inspector_open, inspector_height);
+                layout(&window, &ui_webview, &tabs, active_id, data.settings.sidebar_open);
                 sync_ui(&ui_webview, &tabs, &tab_order, active_id, &data, incognito);
             }
             Event::UserEvent(UserEvent::DownloadStarted { url, path }) => {
@@ -1070,13 +982,8 @@ fn main() {
                         &mut data,
                     );
                 }
-                layout(&window, &ui_webview, &tabs, active_id, data.settings.sidebar_open, responsive, inspector_open, inspector_height);
+                layout(&window, &ui_webview, &tabs, active_id, data.settings.sidebar_open);
                 sync_ui(&ui_webview, &tabs, &tab_order, active_id, &data, incognito);
-            }
-            Event::UserEvent(UserEvent::InspectorData { payload }) => {
-                let _ = ui_webview.evaluate_script(&format!(
-                    "if(window.onInspectorData)window.onInspectorData({payload});"
-                ));
             }
             Event::UserEvent(UserEvent::Ipc(raw)) => {
                 let Ok(cmd) = serde_json::from_str::<IpcCmd>(&raw) else { return };
@@ -1468,58 +1375,6 @@ fn main() {
                             let _ = wv.print();
                         }
                     }
-                    IpcCmd::SavePage => {
-                        if let Some(wv) = tabs.get(&active_id).and_then(|tab| tab.webview.as_ref()) {
-                            let _ = wv.evaluate_script("document.execCommand('saveAs')");
-                        }
-                    }
-                    IpcCmd::SelectAll => {
-                        if let Some(wv) = tabs.get(&active_id).and_then(|tab| tab.webview.as_ref()) {
-                            let _ = wv.evaluate_script("window.getSelection()?.selectAllChildren(document.documentElement)");
-                        }
-                    }
-                    IpcCmd::TakeScreenshot => {
-                        if let Some(wv) = tabs.get(&active_id).and_then(|tab| tab.webview.as_ref()) {
-                            let _ = wv.evaluate_script("window.print()");
-                        }
-                    }
-                    IpcCmd::AskAi { text: _ } => {
-                        let url = "https://gemini.google.com/app".to_string();
-                        let id = next_id;
-                        next_id += 1;
-                        let webview = build_tab_webview(
-                            &window,
-                            proxy.clone(),
-                            id,
-                            &url,
-                            incognito,
-                            data.settings.default_zoom,
-                            &data.settings,
-                        ).ok();
-                        tabs.insert(id, Tab {
-                            id,
-                            title: "Gemini".into(),
-                            url,
-                            webview,
-                            loading: true,
-                            favicon: String::new(),
-                            zoom: data.settings.default_zoom,
-                        });
-                        tab_order.push(id);
-                        active_id = id;
-                    }
-                    IpcCmd::ViewPageSource => {
-                        if let Some(wv) = tabs.get(&active_id).and_then(|tab| tab.webview.as_ref()) {
-                            let _ = wv.evaluate_script("location.href='view-source:'+location.href");
-                        }
-                    }
-                    IpcCmd::InspectElement => {
-                        inspector_open = true;
-                        let _ = ui_webview.evaluate_script("if(window.setInspectorOpen)window.setInspectorOpen(true);");
-                        if let Some(wv) = tabs.get(&active_id).and_then(|tab| tab.webview.as_ref()) {
-                            let _ = wv.evaluate_script("if(window.__mdfInspector)window.__mdfInspector.refresh();");
-                        }
-                    }
                     IpcCmd::ZoomIn => {
                         apply_shortcut(
                             ShortcutAction::ZoomIn,
@@ -1577,92 +1432,9 @@ fn main() {
                             let _ = wv.evaluate_script(&script);
                         }
                     }
-                    IpcCmd::ToggleResponsive => {
-                        responsive = if responsive.is_some() { None } else { Some((390.0, 844.0)) };
-                        let js = match responsive {
-                            Some((w, h)) => format!("if(window.setResponsive)window.setResponsive({w},{h});"),
-                            None => "if(window.setResponsive)window.setResponsive(null);".into(),
-                        };
-                        let _ = ui_webview.evaluate_script(&js);
-                    }
-                    IpcCmd::SetResponsiveSize { width, height } => {
-                        let w = width.clamp(240.0, 3840.0);
-                        let h = height.clamp(240.0, 2160.0);
-                        responsive = Some((w, h));
-                        let _ = ui_webview.evaluate_script(&format!(
-                            "if(window.setResponsive)window.setResponsive({w},{h});"
-                        ));
-                    }
-                    IpcCmd::ToggleDockedInspector => {
-                        inspector_open = !inspector_open;
-                        let _ = ui_webview.evaluate_script(&format!(
-                            "if(window.setInspectorOpen)window.setInspectorOpen({inspector_open});"
-                        ));
-                        if inspector_open {
-                            if let Some(wv) = tabs.get(&active_id).and_then(|tab| tab.webview.as_ref()) {
-                                let _ = wv.evaluate_script("if(window.__mdfInspector)window.__mdfInspector.refresh();");
-                            }
-                        }
-                    }
-                    IpcCmd::InspectRefresh => {
-                        if let Some(wv) = tabs.get(&active_id).and_then(|tab| tab.webview.as_ref()) {
-                            let _ = wv.evaluate_script("if(window.__mdfInspector)window.__mdfInspector.refresh();");
-                        }
-                    }
-                    IpcCmd::InspectSelectNode { path } => {
-                        if let Some(wv) = tabs.get(&active_id).and_then(|tab| tab.webview.as_ref()) {
-                            let json_path = serde_json::to_string(&path).unwrap_or_else(|_| "[]".into());
-                            let _ = wv.evaluate_script(&format!(
-                                "if(window.__mdfInspector)window.__mdfInspector.select({json_path});"
-                            ));
-                        }
-                    }
-                    IpcCmd::InspectSetStyle { path, prop, value } => {
-                        if let Some(wv) = tabs.get(&active_id).and_then(|tab| tab.webview.as_ref()) {
-                            let jp = serde_json::to_string(&path).unwrap_or_else(|_| "[]".into());
-                            let jprop = serde_json::to_string(&prop).unwrap_or_else(|_| "\"\"".into());
-                            let jval = serde_json::to_string(&value).unwrap_or_else(|_| "\"\"".into());
-                            let _ = wv.evaluate_script(&format!(
-                                "if(window.__mdfInspector)window.__mdfInspector.setStyle({jp},{jprop},{jval});"
-                            ));
-                        }
-                    }
-                    IpcCmd::InspectEvalConsole { code } => {
-                        if let Some(wv) = tabs.get(&active_id).and_then(|tab| tab.webview.as_ref()) {
-                            let jcode = serde_json::to_string(&code).unwrap_or_else(|_| "\"\"".into());
-                            let _ = wv.evaluate_script(&format!(
-                                "if(window.__mdfInspector)window.__mdfInspector.eval({jcode});"
-                            ));
-                        }
-                    }
-                    IpcCmd::OpenNativeDevtools => {
-                        if let Some(wv) = tabs.get(&active_id).and_then(|tab| tab.webview.as_ref()) {
-                            wv.open_devtools();
-                        } else {
-                            ui_webview.open_devtools();
-                        }
-                    }
-                    IpcCmd::SetInspectorHeight { height } => {
-                        let win_h = window.inner_size().to_logical::<f64>(window.scale_factor()).height;
-                        let max_h = ((win_h - TOP_CHROME_H) * 0.65).max(160.0);
-                        inspector_height = height.clamp(160.0, max_h);
-                        let _ = ui_webview.evaluate_script(&format!(
-                            "if(window.setInspectorHeight)window.setInspectorHeight({inspector_height});"
-                        ));
-                    }
-                    IpcCmd::InspectStartPicker => {
-                        if let Some(wv) = tabs.get(&active_id).and_then(|tab| tab.webview.as_ref()) {
-                            let _ = wv.evaluate_script("if(window.__mdfInspector)window.__mdfInspector.startPicker();");
-                        }
-                    }
-                    IpcCmd::InspectorRun { js } => {
-                        if let Some(wv) = tabs.get(&active_id).and_then(|tab| tab.webview.as_ref()) {
-                            let _ = wv.evaluate_script(&format!("if(window.__mdfInspector){{ {js} }}"));
-                        }
-                    }
                 }
                 apply_accessibility_settings(&tabs, &data.settings);
-                layout(&window, &ui_webview, &tabs, active_id, data.settings.sidebar_open, responsive, inspector_open, inspector_height);
+                layout(&window, &ui_webview, &tabs, active_id, data.settings.sidebar_open);
                 sync_ui(&ui_webview, &tabs, &tab_order, active_id, &data, incognito);
             }
             _ => {}
