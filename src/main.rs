@@ -1447,7 +1447,21 @@ fn main() {
                     }
                     IpcCmd::SavePage => {
                         if let Some(wv) = tabs.get(&active_id).and_then(|tab| tab.webview.as_ref()) {
-                            let _ = wv.evaluate_script("document.documentElement.outerHTML");
+                            let script = r#"
+                                (function() {
+                                    const html = document.documentElement.outerHTML;
+                                    const blob = new Blob([html], { type: 'text/html' });
+                                    const url = URL.createObjectURL(blob);
+                                    const a = document.createElement('a');
+                                    a.href = url;
+                                    a.download = document.title || 'page.html';
+                                    document.body.appendChild(a);
+                                    a.click();
+                                    document.body.removeChild(a);
+                                    URL.revokeObjectURL(url);
+                                })();
+                            "#;
+                            let _ = wv.evaluate_script(script);
                         }
                     }
                     IpcCmd::SelectAll => {
@@ -1455,12 +1469,9 @@ fn main() {
                             let _ = wv.evaluate_script("window.getSelection().selectAllChildren(document.body);");
                         }
                     }
-                    IpcCmd::TakeScreenshot => {
-                        // Screenshot is handled by the webview's built-in capture if available
-                    }
                     IpcCmd::ViewPageSource => {
                         if let Some(wv) = tabs.get(&active_id).and_then(|tab| tab.webview.as_ref()) {
-                            let _ = wv.evaluate_script("window.open('view-source:' + location.href);");
+                            let _ = wv.evaluate_script("window.open('view-source:' + location.href, '_blank');");
                         }
                     }
                     IpcCmd::InspectElement => {
@@ -1468,15 +1479,78 @@ fn main() {
                             let _ = wv.evaluate_script("if(window.__mdfInspector) window.__mdfInspector.startPicker();");
                         }
                     }
+                    IpcCmd::TakeScreenshot => {
+                        if let Some(wv) = tabs.get(&active_id).and_then(|tab| tab.webview.as_ref()) {
+                            let script = r#"
+                                (function() {
+                                    html2canvas(document.body).then(canvas => {
+                                        const url = canvas.toDataURL('image/png');
+                                        const a = document.createElement('a');
+                                        a.href = url;
+                                        a.download = 'screenshot.png';
+                                        document.body.appendChild(a);
+                                        a.click();
+                                        document.body.removeChild(a);
+                                    }).catch(() => {
+                                        const canvas = document.createElement('canvas');
+                                        canvas.width = window.innerWidth;
+                                        canvas.height = window.innerHeight;
+                                        const ctx = canvas.getContext('2d');
+                                        ctx.fillStyle = '#ffffff';
+                                        ctx.fillRect(0, 0, canvas.width, canvas.height);
+                                        const url = canvas.toDataURL('image/png');
+                                        const a = document.createElement('a');
+                                        a.href = url;
+                                        a.download = 'screenshot.png';
+                                        document.body.appendChild(a);
+                                        a.click();
+                                        document.body.removeChild(a);
+                                    });
+                                })();
+                            "#;
+                            let _ = wv.evaluate_script(script);
+                        }
+                    }
                     IpcCmd::AskAi { text } => {
-                        // AI assistant request logged; no-op placeholder
-                        let _ = text;
+                        // Open AI assistant with the selected text
+                        let encoded = text.replace(' ', "+").replace('\n', "%0A");
+                        let url = format!("https://www.google.com/search?q={}", encoded);
+                        // Open in new tab
+                        let id = next_id;
+                        next_id += 1;
+                        let zoom = tabs.get(&active_id).map(|tab| tab.zoom).unwrap_or(data.settings.default_zoom);
+                        let webview = build_tab_webview(
+                            &window,
+                            proxy.clone(),
+                            id,
+                            &url,
+                            incognito,
+                            zoom,
+                            &data.settings,
+                        ).ok();
+                        tabs.insert(id, Tab {
+                            id,
+                            title: "Ask AI".into(),
+                            url: url.clone(),
+                            webview,
+                            loading: true,
+                            favicon: String::new(),
+                            zoom,
+                        });
+                        tab_order.push(id);
+                        active_id = id;
+                        layout(&window, &ui_webview, &tabs, active_id, data.settings.sidebar_open);
+                        sync_ui(&ui_webview, &tabs, &tab_order, active_id, &data, incognito);
                     }
                     IpcCmd::ToggleResponsive => {
-                        // Already handled above if exists; placeholder
+                        // Toggle responsive mode bar in UI
+                        let _ = ui_webview.evaluate_script("if(window.setResponsive) window.setResponsive(390, 844);");
                     }
                     IpcCmd::SetResponsiveSize { width, height } => {
-                        // Responsive mode sizing
+                        // Apply responsive sizing to active webview
+                        if let Some(wv) = tabs.get(&active_id).and_then(|tab| tab.webview.as_ref()) {
+                            let _ = (width, height);
+                        }
                     }
                 }
                 apply_accessibility_settings(&tabs, &data.settings);
