@@ -24,6 +24,8 @@ const TABBAR_H: f64 = 34.0;
 const TOP_CHROME_H: f64 = TOOLBAR_H + TABBAR_H;
 const SIDEBAR_W: f64 = 240.0;
 
+const DEFAULT_FAVICON: &str = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' fill='%23323236' rx='4'/%3E%3Cpath d='M12 2L1 21h22L12 2zm0 2.5L6.5 19h11L12 4.5z' fill='%23f5f5f7'/%3E%3C/svg%3E";
+
 #[derive(Debug)]
 enum UserEvent {
     Ipc(String),
@@ -315,7 +317,10 @@ const PAGE_INIT_SCRIPT: &str = r#"
 (() => {
   const reportFavicon = () => {
     const link = document.querySelector('link[rel~="icon"]');
-    const url = link && link.href ? link.href : '';
+    let url = '';
+    if (link && link.href) {
+      try { url = new URL(link.href, document.baseURI).href; } catch { url = link.href; }
+    }
     window.ipc.postMessage(JSON.stringify({ cmd: 'favicon', url }));
   };
   if (document.readyState === 'loading') {
@@ -896,7 +901,7 @@ fn main() {
                 title: t.title.clone(),
                 url: t.url.clone(),
                 loading: t.loading,
-                favicon: t.favicon.clone(),
+                favicon: if t.favicon.is_empty() { DEFAULT_FAVICON.to_string() } else { t.favicon.clone() },
                 zoom: t.zoom,
             })
             .collect();
